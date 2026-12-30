@@ -1,0 +1,8 @@
+# Solo entra a la imagen lo que se nombra aquí. Así un .env o una base
+# de datos local no pueden colarse por accidente.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+**/__pycache__

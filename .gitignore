@@ -1,0 +1,23 @@
+# Secretos: las claves reales nunca se suben
+.env
+.env.*
+!.env.example
+
+# Datos de Lumi
+/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+dist/
+
+# Editores y sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
