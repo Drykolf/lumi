@@ -1,11 +1,11 @@
-"""La base de datos SQLite de Lumi."""
+"""Lumi's SQLite database."""
 
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-# Cada elemento lleva la base de una versión a la siguiente. Para cambiar las
-# tablas se agrega uno al final; los que ya se desplegaron no se modifican.
+# Each item takes the database from one version to the next. To change the
+# tables, add one at the end; never edit one that has already been deployed.
 MIGRATIONS = [
     """
     CREATE TABLE boots (
@@ -23,18 +23,18 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 def prepare(path: Path) -> None:
-    """Crea la base si no existe y aplica las migraciones pendientes."""
+    """Create the database if it doesn't exist and apply pending migrations."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as connection:
         connection.execute("PRAGMA journal_mode = WAL")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version > len(MIGRATIONS):
             raise RuntimeError(
-                f"La base está en la versión {version} y este programa solo conoce "
-                f"hasta la {len(MIGRATIONS)}. ¿Se desplegó una versión anterior?"
+                f"The database is at version {version}, but this program only knows up to "
+                f"version {len(MIGRATIONS)}. Was an older release deployed?"
             )
         for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-            # Todo o nada: si una migración falla, la base queda como estaba.
+            # All or nothing: if a migration fails, the database stays as it was.
             try:
                 connection.executescript(f"BEGIN; {script} PRAGMA user_version = {number}; COMMIT;")
             except sqlite3.Error:
@@ -43,13 +43,13 @@ def prepare(path: Path) -> None:
 
 
 def record_boot(path: Path) -> tuple[int, str]:
-    """Anota este arranque. Devuelve cuántos van y la fecha del primero."""
+    """Record this boot. Return the total count and the date of the first one."""
     with closing(connect(path)) as connection, connection:
         connection.execute("INSERT INTO boots DEFAULT VALUES")
         return connection.execute("SELECT count(*), min(started_at) FROM boots").fetchone()
 
 
 def check(path: Path) -> None:
-    """Falla si la base no se puede leer."""
+    """Fail if the database can't be read."""
     with closing(connect(path)) as connection:
         connection.execute("SELECT count(*) FROM boots").fetchone()

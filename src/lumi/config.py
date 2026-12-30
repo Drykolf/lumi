@@ -1,4 +1,4 @@
-"""Configuración leída de las variables de entorno."""
+"""Settings read from environment variables."""
 
 import os
 from dataclasses import dataclass, field
@@ -8,7 +8,7 @@ from pathlib import Path
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
-    # repr=False evita que la clave aparezca si alguien imprime la configuración.
+    # repr=False keeps the key hidden if someone prints the settings.
     deepinfra_api_key: str = field(repr=False)
 
     @property

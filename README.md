@@ -1,57 +1,59 @@
 # Lumi
 
-Lumi es una compañera con personalidad propia que conversará por WhatsApp y
-recordará lo que se le cuenta. Este repositorio contiene el programa que la hace
-funcionar. Su personalidad vive en otro repositorio, que es privado.
+[Leer en español](README.es.md)
 
-## En qué etapa va
+Lumi is a companion with her own personality who will chat over WhatsApp and
+remember what people tell her. This repository holds the program that runs her.
+Her personality lives in a separate, private repository.
 
-**Etapa 1: la base.** El programa arranca, guarda sus datos en SQLite y responde
-si está sano. Todavía no conversa ni llama a ningún modelo de lenguaje.
+## Current stage
 
-Lo que sigue:
+**Stage 1: the foundation.** The program starts, stores its data in SQLite and
+reports whether it is healthy. It does not chat or call any language model yet.
 
-- Etapa 2: comparar modelos de lenguaje y elegir la voz.
-- Etapa 3: conectar WhatsApp.
-- Etapa 4: memoria, personas y apodos.
-- Etapas 5 a 8: grupo de WhatsApp, búsqueda en internet, imágenes, audios y stickers.
+What comes next:
 
-## Correrla en un computador
+- Stage 2: compare language models and choose her voice.
+- Stage 3: connect WhatsApp.
+- Stage 4: memory, people and nicknames.
+- Stages 5 to 8: WhatsApp group, web search, images, voice notes and stickers.
 
-Hace falta [uv](https://docs.astral.sh/uv/getting-started/installation/), que
-también instala Python 3.13 si no está.
+## Run it on your computer
 
-1. Copia `.env.example` como `.env`. La clave de DeepInfra puede quedar vacía:
-   en esta etapa Lumi solo revisa si está configurada.
-2. Instala las dependencias y arranca:
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which
+also installs Python 3.13 if you don't have it.
+
+1. Copy `.env.example` to `.env`. You can leave the DeepInfra key empty: at this
+   stage Lumi only checks whether it is configured.
+2. Install the dependencies and start the program:
 
    ```sh
    uv sync
    uv run --env-file .env uvicorn lumi.app:app
    ```
 
-3. Abre <http://127.0.0.1:8000/health>. Debe responder `{"status":"ok"}`.
+3. Open <http://127.0.0.1:8000/health>. It should answer `{"status":"ok"}`.
 
-El log muestra el número de arranque, que aumenta cada vez que Lumi inicia. La
-base queda en `data/lumi.db`; Git la ignora.
+The log shows the boot number, which goes up every time Lumi starts. The
+database is stored in `data/lumi.db`, which Git ignores.
 
-### Con Docker
+### With Docker
 
-Así corre en el servidor:
+This is how it runs on the server:
 
 ```sh
 docker compose up --build --wait
 docker compose logs lumi
 ```
 
-El contenedor no publica puertos, así que `/health` no abre desde el navegador.
-`docker compose ps` debe mostrarlo como `healthy`. Para detenerlo, usa
-`docker compose down`; con `-v` también se borran los datos.
+The container publishes no ports, so you can't open `/health` in the browser.
+`docker compose ps` should show it as `healthy`. To stop it, use
+`docker compose down`; adding `-v` also deletes the data.
 
-## Revisar los cambios
+## Check your changes
 
-GitHub Actions ejecuta estas mismas revisiones en cada pull request y en `main`,
-y además arranca el contenedor:
+Every change reaches `main` through a pull request. GitHub Actions runs these
+checks on it and also starts the container:
 
 ```sh
 uv run ruff check .
@@ -59,15 +61,19 @@ uv run ruff format --check .
 uv run pytest
 ```
 
-## Cambiar las tablas
+## Change the tables
 
-Las migraciones están en la lista `MIGRATIONS` de `src/lumi/db.py`. Para cambiar
-las tablas se agrega una al final; las que ya se desplegaron no se modifican. Si
-una falla, la base queda como estaba.
+Migrations live in the `MIGRATIONS` list in `src/lumi/db.py`. To change the
+tables, add one at the end; never edit one that has already been deployed. If a
+migration fails, the database stays as it was.
 
-## Este repositorio es público
+## This repository is public
 
-Nunca subas claves, archivos `.env`, bases de datos, conversaciones, números de
-teléfono, nombres de personas cercanas ni la dirección del servidor. Las pruebas
-usan datos inventados. Borrar un archivo después no lo quita del historial: si
-una clave se sube, hay que darla por filtrada y reemplazarla.
+Never commit keys, `.env` files, databases, conversations, phone numbers, names
+of people you know or the server address. Tests use made-up data. Deleting a
+file later does not remove it from the history: if a key is committed, treat it
+as leaked and replace it.
+
+## License
+
+[MIT](LICENSE)

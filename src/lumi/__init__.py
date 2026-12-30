@@ -1,1 +1,1 @@
-"""El programa que hace funcionar a Lumi."""
+"""The program that runs Lumi."""

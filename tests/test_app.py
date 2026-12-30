@@ -12,7 +12,7 @@ from lumi.config import load_settings
 @pytest.fixture(autouse=True)
 def environment(tmp_path, monkeypatch):
     monkeypatch.setenv("LUMI_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("DEEPINFRA_API_KEY", "clave-de-prueba")
+    monkeypatch.setenv("DEEPINFRA_API_KEY", "made-up-key")
     return tmp_path
 
 
@@ -42,9 +42,9 @@ def test_data_survives_a_restart(environment):
 def test_the_key_is_never_shown(caplog):
     with caplog.at_level(logging.INFO, logger="uvicorn.error"), TestClient(app):
         pass
-    assert "configurada" in caplog.text
-    assert "clave-de-prueba" not in caplog.text
-    assert "clave-de-prueba" not in repr(load_settings())
+    assert "DeepInfra key: configured" in caplog.text
+    assert "made-up-key" not in caplog.text
+    assert "made-up-key" not in repr(load_settings())
 
 
 def test_a_failed_migration_changes_nothing(environment, monkeypatch):

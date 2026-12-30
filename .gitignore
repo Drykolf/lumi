@@ -1,9 +1,9 @@
-# Secretos: las claves reales nunca se suben
+# Secrets: real keys are never committed
 .env
 .env.*
 !.env.example
 
-# Datos de Lumi
+# Lumi's data
 /data/
 *.db
 *.db-shm
@@ -16,7 +16,7 @@ __pycache__/
 .ruff_cache/
 dist/
 
-# Editores y sistema
+# Editors and operating system
 .vscode/
 .idea/
 .DS_Store
