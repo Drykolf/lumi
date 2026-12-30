@@ -1,0 +1,24 @@
+# Docker Compose describe qué servicios corren y cómo se conectan.
+# Dokploy lee este archivo en cada despliegue.
+services:
+  lumi:
+    # "build" construye la imagen con el Dockerfile de esta carpeta.
+    build: .
+    # Si se cae o el servidor se reinicia, vuelve a arrancar.
+    restart: unless-stopped
+    environment:
+      # El valor viene de la pestaña Environment de Dokploy, nunca de este archivo.
+      DEEPINFRA_API_KEY: ${DEEPINFRA_API_KEY:-}
+    volumes:
+      # El contenedor se reemplaza en cada despliegue; este volumen se conserva.
+      # Aquí vive la base de datos.
+      - lumi_data:/data
+    # No hay "ports" a propósito: nadie puede entrar a Lumi desde internet.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  lumi_data:
