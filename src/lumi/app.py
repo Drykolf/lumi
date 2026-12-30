@@ -1,4 +1,4 @@
-"""Servidor web de Lumi. Por ahora solo arranca, guarda y dice si está sana."""
+"""Lumi's web server. For now it only starts, stores data and reports its health."""
 
 import logging
 import sqlite3
@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException
 from lumi import db
 from lumi.config import load_settings
 
-# Uvicorn ya muestra este registro en los logs del contenedor.
+# Uvicorn already sends this logger to the container logs.
 log = logging.getLogger("uvicorn.error")
 
 
@@ -21,11 +21,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     boots, first_boot = db.record_boot(settings.db_path)
     app.state.settings = settings
 
-    log.info("Lumi arrancó. Arranque número %d; el primero fue %s.", boots, first_boot)
+    log.info("Lumi started. Boot number %d; the first one was %s.", boots, first_boot)
     if settings.deepinfra_api_key:
-        log.info("Clave de DeepInfra: configurada.")
+        log.info("DeepInfra key: configured.")
     else:
-        log.warning("Clave de DeepInfra: falta. Agrega DEEPINFRA_API_KEY.")
+        log.warning("DeepInfra key: missing. Set DEEPINFRA_API_KEY.")
     yield
 
 
@@ -37,6 +37,6 @@ def health() -> dict[str, str]:
     try:
         db.check(app.state.settings.db_path)
     except sqlite3.Error as error:
-        log.error("La base de datos no responde: %s", error)
+        log.error("The database is not responding: %s", error)
         raise HTTPException(status_code=503, detail="database unavailable") from error
     return {"status": "ok"}

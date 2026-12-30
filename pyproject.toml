@@ -3,6 +3,7 @@ name = "lumi"
 version = "0.1.0"
 description = "The program that runs Lumi"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.170,<0.171",

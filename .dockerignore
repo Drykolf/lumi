@@ -1,5 +1,5 @@
-# Solo entra a la imagen lo que se nombra aquí. Así un .env o una base
-# de datos local no pueden colarse por accidente.
+# Only what is listed here goes into the image, so a local .env or database
+# can't slip in by accident.
 *
 !pyproject.toml
 !uv.lock
