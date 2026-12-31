@@ -8,12 +8,13 @@ Her personality lives in a separate, private repository.
 
 ## Current stage
 
-**Stage 1: the foundation.** The program starts, stores its data in SQLite and
-reports whether it is healthy. It does not chat or call any language model yet.
+**Stage 2: choosing her voice.** The program starts, stores its data in SQLite
+and reports whether it is healthy. It does not chat yet. A separate tool, run by
+hand, compares language models so the owner can choose one without knowing which
+is which.
 
 What comes next:
 
-- Stage 2: compare language models and choose her voice.
 - Stage 3: connect WhatsApp.
 - Stage 4: memory, people and nicknames.
 - Stages 5 to 8: WhatsApp group, web search, images, voice notes and stickers.
@@ -23,8 +24,8 @@ What comes next:
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which
 also installs Python 3.13 if you don't have it.
 
-1. Copy `.env.example` to `.env`. You can leave the DeepInfra key empty: at this
-   stage Lumi only checks whether it is configured.
+1. Copy `.env.example` to `.env`. Only the model trials use the
+   DeepInfra key; without it, Lumi starts and logs a warning.
 2. Install the dependencies and start the program:
 
    ```sh
@@ -49,6 +50,40 @@ docker compose logs lumi
 The container publishes no ports, so you can't open `/health` in the browser.
 `docker compose ps` should show it as `healthy`. To stop it, use
 `docker compose down`; adding `-v` also deletes the data.
+
+## Compare models
+
+The trials call DeepInfra, so they need the key and cost money. The tool stops
+before going over its limit. The prompt, the scripts and the questions are
+private: keep them outside this repository and pass their paths.
+
+```sh
+uv run --env-file .env python -m lumi.trials check
+uv run --env-file .env python -m lumi.trials talk SCRIPT.toml --prompt PROMPT.md
+uv run --env-file .env python -m lumi.trials --help
+```
+
+A script has a `title`, an optional `ballot` with questions for the reader, and
+`turns`. Each turn is a message, or a list of messages sent in a row:
+
+```toml
+title = "An ordinary day"
+turns = ["good morning", ["I had breakfast", "just coffee"]]
+```
+
+Everything is saved in `data/trials/`. Conversations are named after letters, and
+`sealed.json` says which model is behind each one: don't open it, or
+`calls.jsonl`, until the final is over. `report` shows the models once every vote
+is in.
+
+To measure delay from the server, run this inside the container. It sends a
+made-up conversation, never the private prompt, and takes about 4 hours. If it
+is interrupted, the same command finishes what is missing.
+
+```sh
+nohup python -m lumi.trials latency > /data/latency.log 2>&1 &
+python -m lumi.trials latency-report
+```
 
 ## Check your changes
 
