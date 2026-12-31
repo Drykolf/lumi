@@ -8,10 +8,9 @@ Her personality lives in a separate, private repository.
 
 ## Current stage
 
-**Stage 2: choosing her voice.** The program starts, stores its data in SQLite
-and reports whether it is healthy. It does not chat yet. A separate tool, run by
-hand, compares language models so the owner can choose one without knowing which
-is which.
+**Stage 2 is finished: her language model is chosen.** The program starts, stores
+its data in SQLite and reports whether it is healthy. It does not chat yet: the
+code that calls the model is ready, but nothing uses it until stage 3.
 
 What comes next:
 
@@ -24,8 +23,8 @@ What comes next:
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which
 also installs Python 3.13 if you don't have it.
 
-1. Copy `.env.example` to `.env`. Only the model trials use the
-   DeepInfra key; without it, Lumi starts and logs a warning.
+1. Copy `.env.example` to `.env` and add your DeepInfra key. Without it, Lumi
+   starts and logs a warning.
 2. Install the dependencies and start the program:
 
    ```sh
@@ -51,37 +50,23 @@ The container publishes no ports, so you can't open `/health` in the browser.
 `docker compose ps` should show it as `healthy`. To stop it, use
 `docker compose down`; adding `-v` also deletes the data.
 
-## Compare models
+## Her language model
 
-The trials call DeepInfra, so they need the key and cost money. The tool stops
-before going over its limit. The prompt, the scripts and the questions are
-private: keep them outside this repository and pass their paths.
+Both models run on DeepInfra with reasoning turned off. Their settings are in
+`src/lumi/llm.py`.
 
-```sh
-uv run --env-file .env python -m lumi.trials check
-uv run --env-file .env python -m lumi.trials talk SCRIPT.toml --prompt PROMPT.md
-uv run --env-file .env python -m lumi.trials --help
-```
+| | Model | Temperature | `top_p` | Median / P95 delay | USD per 1,000 replies |
+| --- | --- | --- | --- | --- | --- |
+| Main | `deepseek-ai/DeepSeek-V4.1-Flash-1214` | 0.7 | 1.0 | 0.7 / 0.9 s | 0.55 |
+| Reserve | `XiaomiMiMo/MiMo-V2.6-Pro` | 0.7 | 0.95 | 1.2 / 3.1 s | 2.52 |
 
-A script has a `title`, an optional `ballot` with questions for the reader, and
-`turns`. Each turn is a message, or a list of messages sent in a row:
+The owner chose them on 2026-12-31 without knowing which was which. DeepSeek won
+because its replies were more concise; it was also faster and cheaper. MiMo takes
+over if DeepSeek stops working well, but the change is made by hand. Delay and
+cost were measured from the server with about 6,000 input tokens and no cache.
 
-```toml
-title = "An ordinary day"
-turns = ["good morning", ["I had breakfast", "just coffee"]]
-```
-
-Everything is saved in `data/trials/`. Conversations are named after letters, and
-`sealed.json` says which model is behind each one: don't open it, or
-`calls.jsonl`, until the final is over. `report` shows the models once every vote
-is in.
-
-For another round with different models, choose who takes part before generating
-anything. The finalists of a previous round can join without being named:
-
-```sh
-uv run python -m lumi.trials --round 2 lineup --finalists-of 1 --add MODEL
-```
+The tool that compared them was removed once it had done its job. It is still in
+the [history](https://github.com/Drykolf/lumi/tree/184c23f/src/lumi/trials).
 
 ## Check your changes
 
