@@ -8,10 +8,9 @@ funcionar. Su personalidad vive en otro repositorio, que es privado.
 
 ## En qué etapa va
 
-**Etapa 2: elegir la voz.** El programa arranca, guarda sus datos en SQLite y
-responde si está sano. Todavía no conversa. Una herramienta aparte, que se
-ejecuta a mano, compara modelos de lenguaje para que el dueño elija uno sin saber
-cuál es cuál.
+**La etapa 2 terminó: ya tiene modelo de lenguaje.** El programa arranca, guarda
+sus datos en SQLite y responde si está sano. Todavía no conversa: el código que
+llama al modelo está listo, pero nada lo usa hasta la etapa 3.
 
 Lo que sigue:
 
@@ -24,8 +23,8 @@ Lo que sigue:
 Hace falta [uv](https://docs.astral.sh/uv/getting-started/installation/), que
 también instala Python 3.13 si no está.
 
-1. Copia `.env.example` como `.env`. La clave de DeepInfra solo la usan
-   las pruebas de modelos; sin ella, Lumi arranca y deja un aviso en el log.
+1. Copia `.env.example` como `.env` y pon tu clave de DeepInfra. Sin ella, Lumi
+   arranca y deja un aviso en el log.
 2. Instala las dependencias y arranca:
 
    ```sh
@@ -51,37 +50,23 @@ El contenedor no publica puertos, así que `/health` no abre desde el navegador.
 `docker compose ps` debe mostrarlo como `healthy`. Para detenerlo, usa
 `docker compose down`; con `-v` también se borran los datos.
 
-## Comparar modelos
+## Su modelo de lenguaje
 
-Las pruebas llaman a DeepInfra, así que necesitan la clave y cuestan dinero. La
-herramienta se detiene antes de pasarse del límite. El prompt, los guiones y las
-preguntas son privados: guárdalos fuera de este repositorio e indica su ruta.
+Los dos modelos corren en DeepInfra con el razonamiento apagado. Su configuración
+está en `src/lumi/llm.py`.
 
-```sh
-uv run --env-file .env python -m lumi.trials check
-uv run --env-file .env python -m lumi.trials talk GUION.toml --prompt PROMPT.md
-uv run --env-file .env python -m lumi.trials --help
-```
+| | Modelo | Temperatura | `top_p` | Demora mediana / P95 | USD por 1.000 respuestas |
+| --- | --- | --- | --- | --- | --- |
+| Principal | `deepseek-ai/DeepSeek-V4.1-Flash-1214` | 0.7 | 1.0 | 0.7 / 0.9 s | 0.55 |
+| Reserva | `XiaomiMiMo/MiMo-V2.6-Pro` | 0.7 | 0.95 | 1.2 / 3.1 s | 2.52 |
 
-Un guion tiene un `title`, un `ballot` opcional con preguntas para quien lee, y
-`turns`. Cada turno es un mensaje, o una lista de mensajes enviados seguidos:
+El dueño los eligió el 2026-12-31 sin saber cuál era cuál. DeepSeek ganó porque
+sus respuestas eran más concisas; además es más rápido y barato. MiMo lo reemplaza
+si deja de funcionar bien, pero el cambio se hace a mano. La demora y el costo se
+midieron desde el servidor con unos 6.000 tokens de entrada y sin caché.
 
-```toml
-title = "Un día normal"
-turns = ["buenos días", ["ya desayuné", "un tinto"]]
-```
-
-Todo queda en `data/trials/`. Las conversaciones llevan letras por nombre, y
-`sealed.json` dice qué modelo está detrás de cada una: no lo abras, ni tampoco
-`calls.jsonl`, hasta que termine la final. `report` muestra los modelos cuando
-están todos los votos.
-
-Para otra ronda con modelos distintos, elige quién participa antes de generar
-nada. Los finalistas de una ronda anterior pueden entrar sin que se nombren:
-
-```sh
-uv run python -m lumi.trials --round 2 lineup --finalists-of 1 --add MODELO
-```
+La herramienta que los comparó se quitó al cumplir su función. Sigue en el
+[historial](https://github.com/Drykolf/lumi/tree/184c23f/src/lumi/trials).
 
 ## Revisar los cambios
 
