@@ -17,6 +17,7 @@ from lumi.trials.scripts import LUMI, OWNER, Script, load_prompt, load_questions
 # this stage are split between them.
 LATENCY_LIMIT = 0.75
 LIMIT = 2.25
+OTHER_TEMPERATURE = 0.7
 
 
 def check(client: DeepInfra, models: list[Model]) -> bool:
@@ -148,6 +149,12 @@ def final(
         print(f"{LUMI}: {text or '(empty)'}\n")
 
 
+def temperatures(model: Model) -> tuple[float, float]:
+    """The model's own temperature and another one to compare it with."""
+    other = 1.0 if model.temperature == OTHER_TEMPERATURE else OTHER_TEMPERATURE
+    return model.temperature, other
+
+
 def report(round_: Round, ledger: Ledger) -> str:
     votes = round_.final_votes()
     lines = [f"Prompt version: {round_.state['prompt']}", "", "Final:"]
@@ -169,10 +176,16 @@ def report(round_: Round, ledger: Ledger) -> str:
         lines.append(
             f"- {model.name}: temperature {finalist['temperature']}, top_p {model.top_p}, "
             f"reasoning {model.reasoning_effort}, {model.precision}"
+            + "".join(f", {key} {value}" for key, value in model.extra.items())
         )
     records = ledger.records()
     lines += ["", f"Calls: {len(records)}, spent here: {ledger.spent():.4f} USD"]
-    for name in sorted({record["model"] for record in records}):
+    took_part = {
+        candidate["model"]
+        for sheet in round_.state["sheets"].values()
+        for candidate in sheet["letters"].values()
+    }
+    for name in sorted(took_part):
         calls = [record for record in records if record["model"] == name]
         lines.append(
             f"- {name}: {len(calls)} calls, {sum(not c['ok'] for c in calls)} failed, "
@@ -189,6 +202,10 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("check", help="technical check of each model")
+
+    command = commands.add_parser("lineup", help="choose who takes part in a new round")
+    command.add_argument("--finalists-of", metavar="ROUND", help="include them, still unnamed")
+    command.add_argument("--add", action="append", default=[], metavar="MODEL", choices=BY_NAME)
 
     command = commands.add_parser("talk", help="run the scripted conversations")
     command.add_argument("scripts", type=Path, nargs="+")
@@ -229,6 +246,7 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("--per-model", type=int, default=50)
     command.add_argument("--batches", type=int, default=3)
     command.add_argument("--hours", type=float, default=4)
+    command.add_argument("--model", action="append", metavar="MODEL", choices=BY_NAME)
     commands.add_parser("latency-report", help="show the delay and cost of each model")
     return parser
 
@@ -245,6 +263,8 @@ def run(args: argparse.Namespace) -> int:
         if args.reserve not in {model.name for model in models}:
             raise NotReady(f"{args.reserve} is not one of the four candidates.")
         models = [RESERVE if model.name == args.reserve else model for model in models]
+    if args.command in ("talk", "honesty") and round_.state.get("lineup"):
+        models = [BY_NAME[name] for name in round_.state["lineup"]]
 
     def client() -> DeepInfra:
         if not settings.deepinfra_api_key:
@@ -255,6 +275,16 @@ def run(args: argparse.Namespace) -> int:
     match args.command:
         case "check":
             return 0 if check(client(), models) else 1
+        case "lineup":
+            names = list(args.add)
+            if args.finalists_of:
+                finalists = Round(folder / f"round-{args.finalists_of}").state["finalists"]
+                if not finalists:
+                    raise NotReady(f"Round {args.finalists_of} has no finalists yet.")
+                names += [finalist["model"] for finalist in finalists]
+            round_.set_lineup(names)
+            # Fewer than expected would mean that an added model is also a finalist.
+            print("Saved. The finalists' names stay hidden.")
         case "talk":
             scripts = [load_script(path) for path in args.scripts]
             candidates = [{"model": m.name, "temperature": m.temperature} for m in models]
@@ -276,7 +306,7 @@ def run(args: argparse.Namespace) -> int:
             candidates = [
                 {"model": finalist["model"], "temperature": temperature}
                 for finalist in round_.state["finalists"]
-                for temperature in (BY_NAME[finalist["model"]].temperature, 0.7)
+                for temperature in temperatures(BY_NAME[finalist["model"]])
             ]
             script = load_script(args.script)
             talk(client(), round_, [script], prompt, "temperature", candidates)
@@ -292,6 +322,8 @@ def run(args: argparse.Namespace) -> int:
         case "spent":
             print(f"{ledger.spent():.4f} USD in {len(ledger.records())} calls")
         case "latency":
+            if args.model:
+                models = [BY_NAME[name] for name in args.model]
             latency.measure(client(), models, args.per_model, args.batches, args.hours)
             print(latency.report(ledger.records()))
         case "latency-report":

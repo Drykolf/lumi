@@ -97,6 +97,7 @@ class DeepInfra:
             "model": model.name,
             "temperature": temperature,
             "top_p": model.top_p,
+            "extra": model.extra,
             "reasoning_effort": model.reasoning_effort,
             "prompt_version": prompt_version,
             "ok": False,
@@ -111,6 +112,7 @@ class DeepInfra:
             "top_p": model.top_p,
             "reasoning_effort": model.reasoning_effort,
             "max_tokens": MAX_TOKENS,
+            **model.extra,
         }
         first_start = time.monotonic()
         for attempt in range(RETRIES + 1):

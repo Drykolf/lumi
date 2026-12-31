@@ -6,6 +6,7 @@ Files are named after letters, never after models. The mapping is kept in
 
 import json
 import random
+import time
 from pathlib import Path
 
 from lumi.trials.flags import check_reply, repeated_openings
@@ -46,6 +47,15 @@ class Round:
                 "Restore the prompt or start another round with --round."
             )
         self.state["prompt"] = version
+        self.save()
+
+    def set_lineup(self, models: list[str]) -> None:
+        """Choose who takes part in this round, before anything is generated."""
+        if self.state["sheets"] or self.state["honesty"]:
+            raise NotReady("This round already started. Use another one with --round.")
+        if len(set(models)) < 2:
+            raise NotReady("A round needs at least two different models.")
+        self.state["lineup"] = sorted(set(models))
         self.save()
 
     # --- Scripted conversations ---
@@ -266,4 +276,11 @@ def write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".part")
     temporary.write_text(text, "utf-8")
+    # Windows refuses for a moment if an antivirus or an editor has the file open.
+    for _ in range(20):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            time.sleep(0.1)
     temporary.replace(path)

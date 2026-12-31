@@ -7,8 +7,8 @@ from lumi.trials import __main__ as cli
 from lumi.trials import latency
 from lumi.trials.client import AccountProblem, BudgetReached, CallFailed, DeepInfra, Ledger
 from lumi.trials.flags import check_reply, repeated_openings
-from lumi.trials.models import CANDIDATES
-from lumi.trials.round import NotReady, Round
+from lumi.trials.models import BY_NAME, CANDIDATES, EXTRA, RESERVE
+from lumi.trials.round import NotReady, Round, write_text
 from lumi.trials.scripts import chat, load_questions, load_script
 
 MODEL = CANDIDATES[0]
@@ -310,3 +310,57 @@ def test_a_tie_for_second_place_needs_a_preference(tmp_path):
         round_.choose_finalists()
     round_.choose_finalists(("one", "C"))
     assert [finalist["model"] for finalist in round_.state["finalists"]] == ["a", "c"]
+
+
+def test_a_new_round_mixes_hidden_finalists_with_new_models(run, private, capsys):
+    finalists = [model.name for model in CANDIDATES[1:3]]
+    previous = Round(run.sealed.parent)
+    previous.state["finalists"] = [{"model": name} for name in finalists]
+    previous.save()
+    new = ("--round", "2")
+    assert run(*new, "lineup", "--finalists-of", "1", "--add", EXTRA[0].name) == 0
+    args = (private / "one.toml", "--prompt", private / "prompt.md")
+    assert run(*new, "talk", *args) == 0
+    state = json.loads((run.sealed.parents[1] / "round-2" / "sealed.json").read_text("utf-8"))
+    letters = state["sheets"]["one"]["letters"]
+    assert {c["model"] for c in letters.values()} == {*finalists, EXTRA[0].name}
+    assert not any(name in capsys.readouterr().out for name in finalists)
+    # Once it has started, nobody else can join.
+    assert run(*new, "lineup", "--finalists-of", "1", "--add", EXTRA[1].name) == 1
+
+
+def test_a_lineup_needs_finalists_and_two_models(run):
+    assert run("--round", "3", "lineup", "--finalists-of", "2", "--add", EXTRA[0].name) == 1
+    assert run("--round", "3", "lineup", "--add", EXTRA[0].name) == 1
+
+
+def test_sends_the_extra_settings(tmp_path):
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return answer()
+
+    make_client(tmp_path, handler).ask(RESERVE, HELLO, "check")
+    assert (bodies[0]["top_k"], bodies[0]["presence_penalty"]) == (20, 1.5)
+
+
+@pytest.mark.parametrize("model", BY_NAME.values(), ids=lambda model: model.name)
+def test_each_model_compares_two_different_temperatures(model):
+    first, second = cli.temperatures(model)
+    assert first == model.temperature != second
+
+
+def test_saving_waits_while_windows_blocks_the_file(tmp_path, monkeypatch):
+    path = tmp_path / "file.json"
+    replace = type(path).replace
+    failures = [PermissionError(), PermissionError()]
+
+    def blocked(self, target):
+        if failures:
+            raise failures.pop()
+        return replace(self, target)
+
+    monkeypatch.setattr(type(path), "replace", blocked)
+    write_text(path, "ya")
+    assert path.read_text("utf-8") == "ya"

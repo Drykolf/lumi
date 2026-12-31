@@ -76,6 +76,13 @@ Everything is saved in `data/trials/`. Conversations are named after letters, an
 `calls.jsonl`, until the final is over. `report` shows the models once every vote
 is in.
 
+For another round with different models, choose who takes part before generating
+anything. The finalists of a previous round can join without being named:
+
+```sh
+uv run python -m lumi.trials --round 2 lineup --finalists-of 1 --add MODEL
+```
+
 To measure delay from the server, run this inside the container. It sends a
 made-up conversation, never the private prompt, and takes about 4 hours. If it
 is interrupted, the same command finishes what is missing.
