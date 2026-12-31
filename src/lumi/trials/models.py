@@ -1,6 +1,6 @@
 """The models being compared and how each one is configured."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -14,6 +14,8 @@ class Model:
     reasoning_effort: str
     temperature: float
     top_p: float
+    # Other sampling settings its maker recommends.
+    extra: dict[str, float] = field(default_factory=dict)
 
     def cost(self, prompt_tokens: int, completion_tokens: int, cached_tokens: int = 0) -> float:
         fresh = prompt_tokens - cached_tokens
@@ -33,6 +35,23 @@ CANDIDATES = [
 ]
 
 # Only takes part if one of the four is unavailable or fails the technical check.
-RESERVE = Model("Qwen/Qwen4-35B-A3B", 0.06, 0.36, 0.003, "fp4", "none", 1.0, 0.95)
+RESERVE = Model(
+    "Qwen/Qwen4-35B-A3B",
+    0.06,
+    0.36,
+    0.003,
+    "fp4",
+    "none",
+    0.7,
+    0.8,
+    {"top_k": 20, "presence_penalty": 1.5},
+)
 
-BY_NAME = {model.name: model for model in [*CANDIDATES, RESERVE]}
+# Can join a later round. None charges more than 1 USD per million output tokens.
+EXTRA = [
+    Model("deepseek-ai/DeepSeek-V3.2", 0.26, 0.38, 0.13, "fp4", "none", 1.0, 0.95),
+    Model("nvidia/NVIDIA-Nemotron-3.5-Super-VL", 0.15, 0.50, 0.02, "fp4", "none", 1.0, 0.95),
+    Model("google/gemma-4-31B-it-turbo", 0.09, 0.34, 0.05, "fp4", "none", 1.0, 0.95, {"top_k": 64}),
+]
+
+BY_NAME = {model.name: model for model in [*CANDIDATES, RESERVE, *EXTRA]}

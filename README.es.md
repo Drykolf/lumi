@@ -76,13 +76,11 @@ Todo queda en `data/trials/`. Las conversaciones llevan letras por nombre, y
 `calls.jsonl`, hasta que termine la final. `report` muestra los modelos cuando
 están todos los votos.
 
-Para medir la demora desde el servidor, ejecuta esto dentro del contenedor. Envía
-una conversación inventada, nunca el prompt privado, y tarda unas 4 horas. Si se
-interrumpe, el mismo comando completa lo que falta.
+Para otra ronda con modelos distintos, elige quién participa antes de generar
+nada. Los finalistas de una ronda anterior pueden entrar sin que se nombren:
 
 ```sh
-nohup python -m lumi.trials latency > /data/latency.log 2>&1 &
-python -m lumi.trials latency-report
+uv run python -m lumi.trials --round 2 lineup --finalists-of 1 --add MODELO
 ```
 
 ## Revisar los cambios
