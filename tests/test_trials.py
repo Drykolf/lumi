@@ -4,7 +4,6 @@ import httpx
 import pytest
 
 from lumi.trials import __main__ as cli
-from lumi.trials import latency
 from lumi.trials.client import AccountProblem, BudgetReached, CallFailed, DeepInfra, Ledger
 from lumi.trials.flags import check_reply, repeated_openings
 from lumi.trials.models import BY_NAME, CANDIDATES, EXTRA, RESERVE
@@ -131,7 +130,7 @@ def test_a_malformed_answer_is_a_failure(tmp_path):
 def test_a_rejected_key_stops_everything(tmp_path):
     client = make_client(tmp_path, lambda request: httpx.Response(401))
     with pytest.raises(AccountProblem):
-        latency.measure(client, [MODEL], per_model=3, batches=1, hours=0)
+        client.ask(MODEL, HELLO, "check")
     assert client.ledger.records() == []
 
 
@@ -197,30 +196,6 @@ def test_does_not_flag_a_normal_reply():
 def test_finds_repeated_openings():
     replies = ["Me gusta eso.", "Me gusta más.", "No sé.", "Me gusta."]
     assert repeated_openings(replies) == ["me gusta (3)"]
-
-
-# --- Latency ---
-
-
-def test_latency_spreads_the_calls_and_finishes_what_is_missing(tmp_path):
-    client = make_client(tmp_path, lambda request: answer())
-    pauses = []
-    latency.measure(client, CANDIDATES, 2, batches=2, hours=1, sleep=pauses.append)
-    assert len(client.ledger.records()) == 8
-    assert pauses == [3600]
-    latency.measure(client, CANDIDATES, 3, batches=1, hours=0, sleep=pauses.append)
-    assert len(client.ledger.records()) == 12
-    assert MODEL.name in latency.report(client.ledger.records())
-
-
-def test_each_latency_input_starts_differently():
-    assert latency.messages()[0] != latency.messages()[0]
-
-
-def test_percentile():
-    values = [float(number) for number in range(1, 51)]
-    assert latency.percentile(values, 0.5) == 25
-    assert latency.percentile(values, 0.95) == 48
 
 
 # --- The whole blind round ---

@@ -83,15 +83,6 @@ nada. Los finalistas de una ronda anterior pueden entrar sin que se nombren:
 uv run python -m lumi.trials --round 2 lineup --finalists-of 1 --add MODELO
 ```
 
-Para medir la demora desde el servidor, ejecuta esto dentro del contenedor. Envía
-una conversación inventada, nunca el prompt privado, y tarda unas 4 horas. Si se
-interrumpe, el mismo comando completa lo que falta.
-
-```sh
-nohup python -m lumi.trials latency > /data/latency.log 2>&1 &
-python -m lumi.trials latency-report
-```
-
 ## Revisar los cambios
 
 Todo cambio llega a `main` por medio de un pull request. GitHub Actions ejecuta

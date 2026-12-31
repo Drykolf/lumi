@@ -7,23 +7,24 @@ from collections import Counter
 from pathlib import Path
 
 from lumi.config import load_settings
-from lumi.trials import latency
 from lumi.trials.client import AccountProblem, BudgetReached, CallFailed, DeepInfra, Ledger
 from lumi.trials.models import BY_NAME, CANDIDATES, RESERVE, Model
 from lumi.trials.round import NotReady, Round, read_json, write_json
 from lumi.trials.scripts import LUMI, OWNER, Script, load_prompt, load_questions, load_script
 
-# The server and the owner's computer keep separate records, so the 3 USD of
-# this stage are split between them.
-LATENCY_LIMIT = 0.75
+# Most USD to spend. The rest of the stage's 3 USD went to measuring delay on the server.
 LIMIT = 2.25
 OTHER_TEMPERATURE = 0.7
+CHECK_PROMPT = (
+    "Eres una amiga que conversa por WhatsApp en español. "
+    "Respondes en un solo mensaje, de una a tres frases."
+)
 
 
 def check(client: DeepInfra, models: list[Model]) -> bool:
     """Confirm that each model answers in Spanish with the reasoning it should have."""
     question = [
-        {"role": "system", "content": latency.SYSTEM},
+        {"role": "system", "content": CHECK_PROMPT},
         {"role": "user", "content": "Tengo 3 mandarinas, me como una y compro 5. ¿Cuántas tengo?"},
     ]
     passed = True
@@ -242,19 +243,13 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("report", help="show the models, once every vote is in")
     commands.add_parser("spent", help="show how much has been spent on this computer")
 
-    command = commands.add_parser("latency", help="measure delay and cost")
-    command.add_argument("--per-model", type=int, default=50)
-    command.add_argument("--batches", type=int, default=3)
-    command.add_argument("--hours", type=float, default=4)
-    command.add_argument("--model", action="append", metavar="MODEL", choices=BY_NAME)
-    commands.add_parser("latency-report", help="show the delay and cost of each model")
     return parser
 
 
 def run(args: argparse.Namespace) -> int:
     settings = load_settings()
     folder = settings.data_dir / "trials"
-    limit = args.limit or (LATENCY_LIMIT if args.command == "latency" else LIMIT)
+    limit = args.limit or LIMIT
     ledger = Ledger(folder / "calls.jsonl", limit)
     round_ = Round(folder / f"round-{args.round}")
 
@@ -321,13 +316,6 @@ def run(args: argparse.Namespace) -> int:
             print(report(round_, ledger))
         case "spent":
             print(f"{ledger.spent():.4f} USD in {len(ledger.records())} calls")
-        case "latency":
-            if args.model:
-                models = [BY_NAME[name] for name in args.model]
-            latency.measure(client(), models, args.per_model, args.batches, args.hours)
-            print(latency.report(ledger.records()))
-        case "latency-report":
-            print(latency.report(ledger.records()))
     return 0
 
 
