@@ -178,6 +178,15 @@ class NewMessage:
     text: str
 
 
+@dataclass(frozen=True)
+class Said:
+    """Something that was said, and when."""
+
+    from_lumi: bool
+    text: str
+    sent_at: int
+
+
 def connect(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path, timeout=5)
     connection.execute("PRAGMA foreign_keys = ON")
@@ -280,6 +289,25 @@ def history(path: Path, limit: int) -> list[Line]:
             (limit,),
         ).fetchall()
     return [Line(bool(from_lumi), *rest) for from_lumi, *rest in reversed(rows)]
+
+
+def said(path: Path) -> list[Said]:
+    """Return everything both sides said, oldest first."""
+    with closing(connect(path)) as connection:
+        rows = connection.execute(
+            """
+            SELECT from_lumi, text, sent_at FROM (
+                SELECT 0 AS from_lumi, text, sent_at, id AS place, 0 AS turn FROM messages
+                WHERE forgotten_at IS NULL
+                UNION ALL
+                SELECT 1, text, sent_at,
+                    (SELECT max(id) FROM messages WHERE reply_id = replies.id), 1
+                FROM replies WHERE sent_at IS NOT NULL AND forgotten_at IS NULL
+            )
+            ORDER BY place, turn
+            """
+        ).fetchall()
+    return [Said(bool(from_lumi), *rest) for from_lumi, *rest in rows]
 
 
 def save_reply(

@@ -62,6 +62,9 @@ class World:
             raise self.changes
         return {"cambios": self.changes}, 0.0
 
+    def embed(self, texts, *, question):
+        raise CallFailed("there are no vectors here")
+
     def receive(self, request):
         if self.waha_error:
             return httpx.Response(self.waha_error)

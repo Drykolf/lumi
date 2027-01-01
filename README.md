@@ -82,7 +82,10 @@ separate call to the model decides what to save or correct (`src/lumi/changes.py
 and the changes are applied when the reply is sent. `src/lumi/memory.py` decides
 which chats may use each memory; everything starts out private.
 
-For now every memory goes into the prompt, and Lumi can't search or forget yet.
+Each reply gets the pinned memories, the pending tasks and the 30 others closest to
+the message, by meaning and by words (`src/lumi/search.py`). `Qwen/Qwen3-Embedding-4B`
+compares the meanings; if it takes over two seconds, words are enough. If the owner
+asks about something older, Lumi searches the stored messages. She can't forget yet.
 Card numbers and obvious passwords are covered before a message is stored.
 
 ## Her language model
