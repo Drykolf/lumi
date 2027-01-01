@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from lumi.app import app
 from lumi.config import load_settings
-from lumi.whatsapp import Waha
+from lumi.whatsapp import Waha, hide_secrets
 
 KEY = "made-up-secret"
 OWNER = "573000000001"
@@ -213,3 +213,22 @@ def test_looks_for_missed_messages_when_whatsapp_connects(lumi, monkeypatch):
     assert calls == []
     send(lumi, {"event": "session.status", "payload": {"status": "WORKING"}})
     assert calls == ["connected"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A test number that no bank issues.
+        ("es la 4111 1111 1111 1111, úsala", "es la [dato tapado], úsala"),
+        ("4111111111111111", "[dato tapado]"),
+        ("mi clave del wifi es patito123 ok", "mi clave del wifi es [dato tapado] ok"),
+        ("Contraseña: abc$9x", "Contraseña: [dato tapado]"),
+        ("el pin es 4821", "el pin es [dato tapado]"),
+        # These are not secrets.
+        ("la clave es dormir bien", "la clave es dormir bien"),
+        ("llámame al 573000000001", "llámame al 573000000001"),
+        ("la guía es 4111 1111 1111 1112", "la guía es 4111 1111 1111 1112"),
+    ],
+)
+def test_hides_cards_and_obvious_passwords(text, expected):
+    assert hide_secrets(text) == expected

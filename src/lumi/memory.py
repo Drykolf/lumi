@@ -39,6 +39,8 @@ class Memory:
     text: str = field(repr=False)
     person_id: int | None
     kind: str
+    # The day of an event or a task, as 2027-01-31.
+    happened_on: str | None
     pinned: bool
 
 
@@ -58,7 +60,7 @@ def memories(path: Path, chat: int, now: float, present: Collection[int] = ()) -
     with closing(db.connect(path)) as connection:
         rows = connection.execute(
             f"""
-            SELECT id, text, person_id, kind, pinned FROM memories AS item
+            SELECT id, text, person_id, kind, happened_on, pinned FROM memories AS item
             WHERE status = 'active' AND (expires_at IS NULL OR expires_at > :now) AND {ALLOWED}
             ORDER BY id
             """,

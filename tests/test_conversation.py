@@ -27,6 +27,9 @@ class World:
         self.ids = itertools.count(1)
         self.prompts = []
         self.sent = []
+        # What the owner asks to change in the memory, and how it was asked.
+        self.changes = []
+        self.decisions = []
         self.while_thinking = []
         self.model_error = self.waha_error = None
         # What happened in WhatsApp, as (second, action).
@@ -52,6 +55,12 @@ class World:
         if self.model_error:
             raise self.model_error
         return Reply(f"respuesta {len(self.prompts)}", 0.0005)
+
+    def ask_json(self, messages, schema):
+        self.decisions.append(messages)
+        if isinstance(self.changes, Exception):
+            raise self.changes
+        return {"cambios": self.changes}, 0.0
 
     def receive(self, request):
         if self.waha_error:
@@ -227,7 +236,8 @@ def test_the_prompt_has_the_date_and_notes_what_was_attached():
     assert build_prompt("Eres inventada.", history, START) == [
         {
             "role": "system",
-            "content": "Eres inventada.\n\nFECHA Y HORA EN BOGOTÁ\n"
+            "content": "Eres inventada.\n\nLO QUE RECUERDAS\nTodavía nada.\n\n"
+            "FECHA Y HORA EN BOGOTÁ\n"
             "jueves 31 de diciembre de 2026, 21:05",
         },
         {"role": "user", "content": "[Jose envió un audio]"},
