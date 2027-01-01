@@ -44,6 +44,20 @@ MIGRATIONS = [
     ALTER TABLE messages ADD COLUMN reply_id INTEGER REFERENCES replies (id);
     CREATE INDEX messages_by_reply ON messages (reply_id);
     """,
+    """
+    -- When Lumi's number was linked. Older messages are never answered.
+    CREATE TABLE link (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        linked_at INTEGER NOT NULL
+    );
+    -- The fixed texts sent when the model is down.
+    CREATE TABLE notices (
+        id INTEGER PRIMARY KEY,
+        text TEXT NOT NULL,
+        after_message INTEGER NOT NULL REFERENCES messages (id),
+        saved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    """,
 ]
 
 
@@ -62,6 +76,8 @@ class Draft:
     id: int
     chat_id: str
     text: str
+    # Seconds since 1970.
+    saved_at: int
 
 
 @dataclass(frozen=True)
@@ -134,20 +150,35 @@ def pending(path: Path) -> Pending | None:
     return Pending(*row) if row else None
 
 
+def pending_ids(path: Path) -> list[str]:
+    """Return the messages without a reply, named the way WAHA does."""
+    with closing(connect(path)) as connection:
+        rows = connection.execute(
+            "SELECT 'false_' || chat_id || '_' || whatsapp_id FROM messages "
+            "WHERE reply_id IS NULL ORDER BY id"
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
 def history(path: Path, limit: int) -> list[Line]:
     """Return the last messages of both sides, oldest first."""
     with closing(connect(path)) as connection:
         rows = connection.execute(
             """
-            -- Each reply goes right after the last message it answers.
+            -- After each message go the notice sent then and the reply, in that
+            -- order. Pending messages go last, because they are what Lumi answers.
             SELECT from_lumi, text, attachment FROM (
-                SELECT 0 AS from_lumi, text, attachment, id * 2 AS place FROM messages
+                SELECT 0 AS from_lumi, text, attachment,
+                    reply_id IS NULL AS is_pending, id AS place, 0 AS turn
+                FROM messages
                 UNION ALL
-                SELECT 1, text, NULL,
-                    (SELECT max(id) FROM messages WHERE reply_id = replies.id) * 2 + 1
+                SELECT 1, text, NULL, 0, after_message, 1 FROM notices
+                UNION ALL
+                SELECT 1, text, NULL, 0,
+                    (SELECT max(id) FROM messages WHERE reply_id = replies.id), 2
                 FROM replies WHERE sent_at IS NOT NULL
             )
-            ORDER BY place DESC LIMIT ?
+            ORDER BY is_pending DESC, place DESC, turn DESC LIMIT ?
             """,
             (limit,),
         ).fetchall()
@@ -175,15 +206,25 @@ def save_reply(
             connection.rollback()
             return None
         connection.commit()
-    return Draft(reply_id, answered.chat_id, text)
+    return unsent_reply(path)
 
 
 def unsent_reply(path: Path) -> Draft | None:
     with closing(connect(path)) as connection:
         row = connection.execute(
-            "SELECT id, chat_id, text FROM replies WHERE sent_at IS NULL ORDER BY id LIMIT 1"
+            """
+            SELECT id, chat_id, text, CAST(strftime('%s', saved_at) AS INTEGER)
+            FROM replies WHERE sent_at IS NULL ORDER BY id LIMIT 1
+            """
         ).fetchone()
     return Draft(*row) if row else None
+
+
+def discard_reply(path: Path, reply_id: int) -> None:
+    """Delete a reply that was never sent. Its messages are pending again."""
+    with closing(connect(path)) as connection, connection:
+        connection.execute("UPDATE messages SET reply_id = NULL WHERE reply_id = ?", (reply_id,))
+        connection.execute("DELETE FROM replies WHERE id = ?", (reply_id,))
 
 
 def mark_sent(path: Path, reply_id: int, sent_at: int, delay: float) -> None:
@@ -192,6 +233,30 @@ def mark_sent(path: Path, reply_id: int, sent_at: int, delay: float) -> None:
             "UPDATE replies SET sent_at = ?, delay_seconds = ? WHERE id = ?",
             (sent_at, delay, reply_id),
         )
+
+
+def save_notice(path: Path, text: str) -> bool:
+    """Save a notice. Return False if the pending messages already got one."""
+    with closing(connect(path)) as connection, connection:
+        first, last = connection.execute(
+            "SELECT min(id), max(id) FROM messages WHERE reply_id IS NULL"
+        ).fetchone()
+        if (
+            first is None
+            or connection.execute(
+                "SELECT 1 FROM notices WHERE after_message >= ?", (first,)
+            ).fetchone()
+        ):
+            return False
+        connection.execute("INSERT INTO notices (text, after_message) VALUES (?, ?)", (text, last))
+        return True
+
+
+def linked_at(path: Path, now: int) -> int:
+    """Return when the number was linked. The first call records it."""
+    with closing(connect(path)) as connection, connection:
+        connection.execute("INSERT INTO link VALUES (1, ?) ON CONFLICT (id) DO NOTHING", (now,))
+        return connection.execute("SELECT linked_at FROM link").fetchone()[0]
 
 
 def check(path: Path) -> None:

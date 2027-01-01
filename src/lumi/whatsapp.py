@@ -69,6 +69,36 @@ class Waha:
         )
         response.raise_for_status()
 
+    def mark_read(self, chat_id: str, message_ids: list[str]) -> None:
+        self.post("/api/sendSeen", chatId=chat_id, messageIds=message_ids)
+
+    def set_typing(self, chat_id: str, typing: bool) -> None:
+        self.post("/api/startTyping" if typing else "/api/stopTyping", chatId=chat_id)
+
+    def post(self, path: str, **body: Any) -> None:
+        self.http.post(path, json={"session": SESSION, **body}).raise_for_status()
+
+    def is_connected(self) -> bool:
+        response = self.http.get(f"/api/sessions/{SESSION}")
+        if response.status_code == 404:
+            return False
+        response.raise_for_status()
+        return response.json().get("status") == "WORKING"
+
+    def messages(self, chat_id: str, since: int, from_lumi: bool) -> list[dict[str, Any]]:
+        """Return the last messages from one side of the chat, oldest first."""
+        response = self.http.get(
+            f"/api/{SESSION}/chats/{chat_id}/messages",
+            params={
+                "limit": 100,
+                "downloadMedia": "false",
+                "filter.timestamp.gte": since,
+                "filter.fromMe": str(from_lumi).lower(),
+            },
+        )
+        response.raise_for_status()
+        return sorted(response.json(), key=lambda message: message["timestamp"])
+
 
 def read_message(payload: dict[str, Any], owner_phone: str, waha: Waha) -> Message | None:
     """Return the message if the owner wrote it in the private chat, or None."""

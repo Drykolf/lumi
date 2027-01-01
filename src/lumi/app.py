@@ -46,6 +46,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         DeepInfra(settings.deepinfra_api_key),
         app.state.waha,
         lambda: personality.load(settings.personality_dir, settings.identity_token),
+        settings.owner_phone,
     )
     app.state.conversation.start()
     yield
@@ -80,6 +81,8 @@ def handle_notice(notice: dict[str, Any]) -> None:
     payload = notice["payload"]
     if notice["event"] == "session.status":
         log.info("WhatsApp session: %s.", payload["status"])
+        if payload["status"] == "WORKING":
+            app.state.conversation.connected()
         return
     if notice["event"] != "message":
         return

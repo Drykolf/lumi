@@ -13,6 +13,8 @@ from lumi.config import load_settings
 def environment(tmp_path, monkeypatch):
     monkeypatch.setenv("LUMI_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DEEPINFRA_API_KEY", "made-up-key")
+    # Without the owner's number, Lumi doesn't call WAHA.
+    monkeypatch.delenv("OWNER_PHONE", raising=False)
     # Without a token, nothing is downloaded from GitHub.
     monkeypatch.delenv("LUMI_IDENTITY_TOKEN", raising=False)
     return tmp_path

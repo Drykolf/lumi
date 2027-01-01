@@ -12,14 +12,20 @@ import httpx
 from lumi import db
 from lumi.llm import MAIN, CallFailed, DeepInfra
 from lumi.personality import Personality
-from lumi.whatsapp import Waha
+from lumi.whatsapp import Waha, read_message
 
 log = logging.getLogger("uvicorn.error")
 
-# Seconds without new messages before replying.
+NEVER = float("inf")
+
+# Seconds without new messages before showing "typing…" and before replying.
+TYPING = 5
 QUIET = 9
 # Seconds before trying again when something fails.
 RETRY = 60
+# Seconds the model can be failing before Lumi says so.
+OUTAGE = 300
+NOTICE = "Se me cayó la conexión. Apenas vuelva te respondo."
 # How many messages the model sees, counting both sides.
 CONTEXT = 40
 
@@ -41,6 +47,10 @@ NOTES = {
 }
 
 
+class NoPersonality(Exception):
+    """Lumi has never been able to download her personality."""
+
+
 class Conversation:
     """Replies from a single thread, so there is never more than one reply at a time.
 
@@ -53,19 +63,27 @@ class Conversation:
         model: DeepInfra,
         waha: Waha,
         load_personality: Callable[[], Personality | None],
+        owner_phone: str,
         clock: Callable[[], float] = time.time,
     ):
         self.path = path
         self.model = model
         self.waha = waha
         self.load_personality = load_personality
+        self.owner_phone = owner_phone
         self.clock = clock
         self.personality = load_personality()
         self.wake_up = threading.Event()
         self.stopping = False
         # After a restart, the wait for pending messages starts over.
-        self.last_message = clock()
-        self.due = self.last_message + QUIET
+        self.last_message = self.type_at = self.due = 0.0
+        self.start_waiting()
+        # Messages may have arrived while Lumi was off.
+        self.catch_up_at = clock()
+        # The chat where "typing…" is showing.
+        self.typing_in: str | None = None
+        # When the model started failing.
+        self.failing_since: float | None = None
         self.thread = threading.Thread(target=self.run, name="conversation", daemon=True)
 
     def start(self) -> None:
@@ -78,9 +96,18 @@ class Conversation:
 
     def message_saved(self) -> None:
         """Start the wait over. Call it after saving each new message."""
-        self.last_message = self.clock()
-        self.due = self.last_message + QUIET
+        self.start_waiting()
         self.wake_up.set()
+
+    def connected(self) -> None:
+        """Look for missed messages. Call it when WhatsApp connects."""
+        self.catch_up_at = self.clock()
+        self.wake_up.set()
+
+    def start_waiting(self) -> None:
+        self.last_message = self.clock()
+        self.type_at = self.last_message + TYPING
+        self.due = self.last_message + QUIET
 
     def run(self) -> None:
         while not self.stopping:
@@ -90,28 +117,94 @@ class Conversation:
             except Exception as error:
                 # Only the type: the error's text could include private data.
                 log.error("The conversation failed: %s", type(error).__name__)
-                wait = self.retry_later()
+                self.retry_later()
+                wait = RETRY
             self.wake_up.wait(wait)
 
     def step(self) -> float | None:
         """Do what is due. Return the seconds until the next step, or None if idle."""
-        wait = self.due - self.clock()
-        if wait > 0:
-            return wait
+        if self.clock() >= self.catch_up_at:
+            self.catch_up()
+        self.update_typing()
+        if self.clock() >= self.due:
+            self.reply()
+        now = self.clock()
+        coming = [at for at in (self.catch_up_at, self.type_at, self.due) if now < at < NEVER]
+        return min(coming) - now if coming else None
+
+    def catch_up(self) -> None:
+        """Save the messages that WAHA has and Lumi never received."""
+        self.catch_up_at = NEVER
+        if not self.owner_phone:
+            return
         try:
-            draft = db.unsent_reply(self.path) or self.write_reply()
+            if not self.waha.is_connected():
+                return  # WAHA sends a notice when it connects.
+            since = db.linked_at(self.path, int(self.clock()))
+            found = 0
+            for payload in self.waha.messages(f"{self.owner_phone}@c.us", since, from_lumi=False):
+                message = read_message(payload, self.owner_phone, self.waha)
+                if message and db.save_message(self.path, message):
+                    found += 1
+        except httpx.HTTPError as error:
+            log.warning("Could not look for missed messages: %s", type(error).__name__)
+            self.catch_up_at = self.clock() + RETRY
+            return
+        if found:
+            log.info("Recovered %d missed messages.", found)
+            self.start_waiting()
+
+    def update_typing(self) -> None:
+        """Show or hide "typing…". A failure here never stops the reply."""
+        pending = db.pending(self.path) if self.clock() >= self.type_at else None
+        chat_id = pending.chat_id if pending else None
+        if chat_id == self.typing_in:
+            return
+        before, self.typing_in = self.typing_in, chat_id
+        try:
+            if before:
+                self.waha.set_typing(before, False)
+            if chat_id:
+                self.waha.mark_read(chat_id, db.pending_ids(self.path))
+                self.waha.set_typing(chat_id, True)
+        except httpx.HTTPError as error:
+            log.warning('Could not update "typing…": %s', type(error).__name__)
+
+    def reply(self) -> None:
+        try:
+            # A reply that is already here failed before, or a restart cut it off.
+            draft = self.check_unsent() or self.write_reply()
             if draft:
                 self.send(draft)
-        except (CallFailed, httpx.HTTPError) as error:
-            detail = error if isinstance(error, CallFailed) else type(error).__name__
+        except (CallFailed, NoPersonality, httpx.HTTPError) as error:
+            detail = type(error).__name__ if isinstance(error, httpx.HTTPError) else error
             log.error("Could not reply: %s", detail)
-            return self.retry_later()
-        wait = self.due - self.clock()
-        return wait if wait > 0 else None
+            self.retry_later()
 
-    def retry_later(self) -> float:
+    def retry_later(self) -> None:
+        if self.clock() < self.due:
+            return  # A new message already started the wait over.
         self.due = self.clock() + RETRY
-        return RETRY
+        # Without "typing…", because nobody knows when the reply will come.
+        self.type_at = NEVER
+        self.update_typing()
+
+    def check_unsent(self) -> db.Draft | None:
+        """Return the reply that still has to be sent, if there is one."""
+        draft = db.unsent_reply(self.path)
+        if not draft:
+            return None
+        # WhatsApp's clock can be slightly behind this one.
+        sent = self.waha.messages(draft.chat_id, draft.saved_at - 5, from_lumi=True)
+        if any((message.get("body") or "").strip() == draft.text for message in sent):
+            log.info("The reply had already been sent.")
+            self.mark_sent(draft)
+            return None
+        if db.pending(self.path):
+            log.info("Discarded an unsent reply: there are newer messages.")
+            db.discard_reply(self.path, draft.id)
+            return None
+        return draft
 
     def write_reply(self) -> db.Draft | None:
         """Ask the model and save its reply. Return None if there is nothing to send."""
@@ -120,14 +213,22 @@ class Conversation:
             return None
         self.personality = self.personality or self.load_personality()
         if not self.personality:
-            raise CallFailed("there is no personality")
+            raise NoPersonality("there is no personality")
         history = db.history(self.path, CONTEXT)
-        reply = self.model.ask(build_prompt(self.personality.text, history, self.clock()))
+        started = self.clock()
+        try:
+            reply = self.model.ask(build_prompt(self.personality.text, history, started))
+            if not reply.text:
+                raise CallFailed("the model answered with an empty text")
+        except CallFailed:
+            self.failing_since = self.failing_since or started
+            if self.clock() - self.failing_since >= OUTAGE:
+                self.send_notice(pending.chat_id)
+            raise
+        self.failing_since = None
         if self.clock() < self.due:
             log.info("Discarded a draft: a new message arrived.")
             return None
-        if not reply.text:
-            raise CallFailed("the model answered with an empty text")
         return db.save_reply(
             self.path,
             pending,
@@ -137,8 +238,19 @@ class Conversation:
             personality=self.personality.version,
         )
 
+    def send_notice(self, chat_id: str) -> None:
+        # Saved first: missing a notice is better than repeating it.
+        if db.save_notice(self.path, NOTICE):
+            self.waha.send_text(chat_id, NOTICE)
+            log.info("Told the owner that the model is down.")
+
     def send(self, draft: db.Draft) -> None:
         self.waha.send_text(draft.chat_id, draft.text)
+        # WhatsApp hides "typing…" by itself when the message arrives.
+        self.typing_in = None
+        self.mark_sent(draft)
+
+    def mark_sent(self, draft: db.Draft) -> None:
         delay = self.clock() - self.last_message
         db.mark_sent(self.path, draft.id, int(self.clock()), delay)
         log.info("Replied %.1f seconds after the last message.", delay)

@@ -10,12 +10,11 @@ funcionar. Su personalidad vive en otro repositorio, que es privado.
 
 **La etapa 3 está en curso: conectar WhatsApp.** El programa recibe los mensajes
 de su dueño, espera a que pasen nueve segundos sin uno nuevo y los responde todos
-de una vez. Todavía no se recupera de todas las fallas, así que su número aún no
-está vinculado.
+de una vez. Falta vincular su número, hacer la copia de seguridad de la base y
+probarla en conversaciones reales.
 
 Lo que sigue:
 
-- Resto de la etapa 3: recuperarse de fallas y vincular su número.
 - Etapa 4: memoria, personas y apodos.
 - Etapas 5 a 8: grupo de WhatsApp, búsqueda en internet, imágenes, audios y stickers.
 
@@ -59,6 +58,11 @@ Dokploy y no está en este repositorio. Los dos servicios comparten
 `dokploy-network`, y WAHA envía sus avisos a `http://lumi:8000/webhooks/waha`.
 Lumi rechaza los que no vengan firmados con `WAHA_HMAC_KEY` y solo guarda los
 mensajes privados de `OWNER_PHONE`.
+
+La espera y los demás tiempos están al comienzo de `src/lumi/conversation.py`.
+Después de un reinicio o una desconexión, Lumi retoma lo pendiente y busca en WAHA
+los mensajes que no recibió. Si el modelo falla durante cinco minutos, avisa una
+sola vez.
 
 Su número se vincula solo en el servidor. Una segunda copia vinculada también
 respondería.
