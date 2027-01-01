@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,18 @@ ATTACHMENTS = {
     "pollCreationMessageV2": "poll",
     "pollCreationMessageV3": "poll",
 }
+
+
+HIDDEN = "[dato tapado]"
+# Between 13 and 19 digits, alone or separated by spaces or hyphens.
+CARD = re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")
+# "mi clave del wifi es ..." Only values with a digit, because "la clave es
+# dormir" is not a password. The nightly process looks for the others.
+PASSWORD = re.compile(
+    r"(\b(?:contraseña|clave|password|pin|cvv)\b(?:\s+[^\W\d]+){0,4}?\s*(?::|=|\bes\b)\s*)"
+    r"(?=\S*\d)\S{3,}",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -125,7 +138,7 @@ def read_message(payload: dict[str, Any], owner_phone: str, waha: Waha) -> Messa
     """Return the message if the owner wrote it in the private chat, or None."""
     if payload.get("fromMe") or not is_owner(payload, owner_phone, waha):
         return None
-    text = payload.get("body") or ""
+    text = hide_secrets(payload.get("body") or "")
     content = raw(payload).get("Message") or {}
     attachment = find_attachment(content)
     if not text and not attachment:
@@ -140,6 +153,21 @@ def read_message(payload: dict[str, Any], owner_phone: str, waha: Waha) -> Messa
         text=text,
         attachment=attachment,
     )
+
+
+def hide_secrets(text: str) -> str:
+    """Cover card numbers and obvious passwords, so they are never stored."""
+
+    def hide_card(match: re.Match[str]) -> str:
+        return HIDDEN if is_card(re.sub(r"\D", "", match[0])) else match[0]
+
+    return PASSWORD.sub(rf"\1{HIDDEN}", CARD.sub(hide_card, text))
+
+
+def is_card(number: str) -> bool:
+    """Check the last digit, which cards calculate from the others (Luhn)."""
+    doubled = [int(digit) * 2 for digit in number[-2::-2]]
+    return (sum(map(int, number[-1::-2])) + sum(n // 10 + n % 10 for n in doubled)) % 10 == 0
 
 
 def is_owner(payload: dict[str, Any], owner_phone: str, waha: Waha) -> bool:

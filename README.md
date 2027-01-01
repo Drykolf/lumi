@@ -75,6 +75,16 @@ she uses the last one she got.
 To change it, publish a new tag in `lumi-identity` and change `VERSION` in a pull
 request. Never move a tag: Lumi would keep using her copy of the old text.
 
+## Her memory
+
+Lumi remembers what her owner asks her to, in plain words. Before each reply, a
+separate call to the model decides what to save or correct (`src/lumi/changes.py`),
+and the changes are applied when the reply is sent. `src/lumi/memory.py` decides
+which chats may use each memory; everything starts out private.
+
+For now every memory goes into the prompt, and Lumi can't search or forget yet.
+Card numbers and obvious passwords are covered before a message is stored.
+
 ## Her language model
 
 Both models run on DeepInfra with reasoning turned off. Their settings are in

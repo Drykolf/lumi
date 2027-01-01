@@ -1,15 +1,17 @@
 """The conversation: waits for the owner to finish writing and replies once."""
 
+import json
 import logging
 import threading
 import time
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta, timezone
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 
-from lumi import db
+from lumi import changes, db, memory
+from lumi.changes import BOGOTA, OWNER_CHAT, Decision
 from lumi.llm import MAIN, CallFailed, DeepInfra
 from lumi.personality import Personality
 from lumi.whatsapp import Waha, read_message
@@ -29,8 +31,6 @@ NOTICE = "Se me cayó la conexión. Apenas vuelva te respondo."
 # How many messages the model sees, counting both sides.
 CONTEXT = 40
 
-# Colombia has no daylight saving time.
-BOGOTA = timezone(timedelta(hours=-5))
 DAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MONTHS = (
     "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre"
@@ -218,8 +218,15 @@ class Conversation:
             raise NoPersonality("there is no personality")
         history = db.history(self.path, CONTEXT)
         started = self.clock()
+        memories = memory.memories(self.path, OWNER_CHAT, started)
+        aliases = memory.aliases(self.path, OWNER_CHAT)
+        decision = self.decide(history, memories, aliases, started)
         try:
-            reply = self.model.ask(build_prompt(self.personality.text, history, started))
+            reply = self.model.ask(
+                build_prompt(
+                    self.personality.text, history, started, memories, aliases, decision.notes
+                )
+            )
             if not reply.text:
                 raise CallFailed("the model answered with an empty text")
         except CallFailed:
@@ -236,8 +243,30 @@ class Conversation:
             pending,
             text=reply.text,
             model=MAIN.name,
-            cost=reply.cost,
+            cost=reply.cost + decision.cost,
             personality=self.personality.version,
+            memory_changes=(
+                json.dumps(decision.changes, ensure_ascii=False) if decision.changes else None
+            ),
+        )
+
+    def decide(
+        self,
+        history: list[db.Line],
+        memories: list[memory.Memory],
+        aliases: list[memory.Alias],
+        now: float,
+    ) -> Decision:
+        new = db.new_messages(self.path)
+        return changes.decide(
+            self.model.ask_json,
+            # The new messages are the last ones of the history.
+            before=history[: -len(new)],
+            new=new,
+            memories=memories,
+            aliases=aliases,
+            today=describe(now),
+            now=now,
         )
 
     def send_notice(self, chat_id: str) -> None:
@@ -254,14 +283,25 @@ class Conversation:
 
     def mark_sent(self, draft: db.Draft) -> None:
         delay = self.clock() - self.last_message
-        db.mark_sent(self.path, draft.id, int(self.clock()), delay)
+        db.mark_sent(self.path, draft.id, int(self.clock()), delay, changes.apply)
         log.info("Replied %.1f seconds after the last message.", delay)
 
 
-def build_prompt(personality: str, history: list[db.Line], now: float) -> list[dict[str, str]]:
-    # The personality goes first and never changes, so DeepInfra can cache it.
+def build_prompt(
+    personality: str,
+    history: list[db.Line],
+    now: float,
+    memories: Sequence[memory.Memory] = (),
+    aliases: Sequence[memory.Alias] = (),
+    notes: Sequence[str] = (),
+) -> list[dict[str, str]]:
+    # From what changes least to what changes most, so DeepInfra can cache the start.
+    remembered = changes.describe_all([f"- {changes.describe(item)}" for item in memories], aliases)
     messages = [
-        {"role": "system", "content": f"{personality}\n\nFECHA Y HORA EN BOGOTÁ\n{describe(now)}"}
+        {
+            "role": "system",
+            "content": f"{personality}\n\n{remembered}\n\nFECHA Y HORA EN BOGOTÁ\n{describe(now)}",
+        }
     ]
     for line in history:
         role = "assistant" if line.from_lumi else "user"
@@ -272,6 +312,12 @@ def build_prompt(personality: str, history: list[db.Line], now: float) -> list[d
             messages[-1]["content"] += f"\n{content}"
         else:
             messages.append({"role": role, "content": content})
+    if notes:
+        # At the end, because in the first message Lumi ignored it and said that
+        # something was done when it was not.
+        messages[-1]["content"] += (
+            f"\n\n[Resultado real de la memoria, no lo escribió Jose: {'; '.join(notes)}]"
+        )
     return messages
 
 

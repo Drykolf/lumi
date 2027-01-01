@@ -78,6 +78,17 @@ Para cambiarla, se publica una etiqueta nueva en `lumi-identity` y se cambia
 `VERSION` en un pull request. Una etiqueta nunca se mueve: Lumi seguiría usando
 su copia del texto anterior.
 
+## Su memoria
+
+Lumi recuerda lo que su dueño le pide, en lenguaje normal. Antes de cada respuesta,
+una llamada aparte al modelo decide qué guardar o corregir (`src/lumi/changes.py`),
+y los cambios se aplican cuando la respuesta se envía. `src/lumi/memory.py` decide
+en qué chats se puede usar cada recuerdo; todo empieza siendo privado.
+
+Por ahora todos los recuerdos van en el prompt, y Lumi todavía no puede buscar ni
+olvidar. Los números de tarjeta y las contraseñas evidentes se tapan antes de
+guardar un mensaje.
+
 ## Su modelo de lenguaje
 
 Los dos modelos corren en DeepInfra con el razonamiento apagado. Su configuración

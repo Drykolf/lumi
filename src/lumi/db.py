@@ -1,6 +1,7 @@
 """Lumi's SQLite database."""
 
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -169,6 +170,14 @@ class Line:
     attachment: str | None
 
 
+@dataclass(frozen=True)
+class NewMessage:
+    """A message without a reply."""
+
+    id: int
+    text: str
+
+
 def connect(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path, timeout=5)
     connection.execute("PRAGMA foreign_keys = ON")
@@ -240,6 +249,14 @@ def pending_ids(path: Path) -> list[str]:
     return [row[0] for row in rows]
 
 
+def new_messages(path: Path) -> list[NewMessage]:
+    with closing(connect(path)) as connection:
+        rows = connection.execute(
+            "SELECT id, text FROM messages WHERE reply_id IS NULL ORDER BY id"
+        ).fetchall()
+    return [NewMessage(*row) for row in rows]
+
+
 def history(path: Path, limit: int) -> list[Line]:
     """Return the last messages of both sides, oldest first."""
     with closing(connect(path)) as connection:
@@ -266,17 +283,24 @@ def history(path: Path, limit: int) -> list[Line]:
 
 
 def save_reply(
-    path: Path, answered: Pending, *, text: str, model: str, cost: float, personality: str
+    path: Path,
+    answered: Pending,
+    *,
+    text: str,
+    model: str,
+    cost: float,
+    personality: str,
+    memory_changes: str | None = None,
 ) -> Draft | None:
     """Save a reply before sending it. Return None if there are newer messages."""
     with closing(connect(path)) as connection:
         # The first change locks the database, so no message can slip in between.
         reply_id = connection.execute(
             """
-            INSERT INTO replies (chat_id, text, model, cost, personality)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO replies (chat_id, text, model, cost, personality, memory_changes)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (answered.chat_id, text, model, cost, personality),
+            (answered.chat_id, text, model, cost, personality, memory_changes),
         ).lastrowid
         connection.execute(
             "UPDATE messages SET reply_id = ? WHERE reply_id IS NULL AND id <= ?",
@@ -307,12 +331,25 @@ def discard_reply(path: Path, reply_id: int) -> None:
         connection.execute("DELETE FROM replies WHERE id = ?", (reply_id,))
 
 
-def mark_sent(path: Path, reply_id: int, sent_at: int, delay: float) -> None:
+def mark_sent(
+    path: Path,
+    reply_id: int,
+    sent_at: int,
+    delay: float,
+    apply: Callable[[sqlite3.Connection, str], None],
+) -> None:
+    """Mark a reply as sent and apply the changes to memory it confirms, or neither."""
     with closing(connect(path)) as connection, connection:
+        (changes,) = connection.execute(
+            "SELECT memory_changes FROM replies WHERE id = ?", (reply_id,)
+        ).fetchone()
+        # The changes are not kept here: the memories already have them.
         connection.execute(
-            "UPDATE replies SET sent_at = ?, delay_seconds = ? WHERE id = ?",
+            "UPDATE replies SET sent_at = ?, delay_seconds = ?, memory_changes = NULL WHERE id = ?",
             (sent_at, delay, reply_id),
         )
+        if changes:
+            apply(connection, changes)
 
 
 def save_notice(path: Path, text: str) -> bool:

@@ -1,14 +1,18 @@
 """Lumi's language models, called through DeepInfra. The README explains the choice."""
 
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
 URL = "https://api.deepinfra.com/v1/openai/chat/completions"
 MAX_TOKENS = 2000
 RETRIES = 3
+# A long list of things to remember has to fit.
+MAX_JSON_TOKENS = 4000
 ACCOUNT_STATUS = {401, 402, 403}
 RETRY_STATUS = {408, 429, 500, 502, 503, 504}
 
@@ -64,7 +68,32 @@ class DeepInfra:
             "reasoning_effort": "none",
             "max_tokens": MAX_TOKENS,
         }
-        for attempt in range(RETRIES + 1):
+        return read_reply(self.post(body, RETRIES))
+
+    def ask_json(
+        self, messages: list[dict[str, str]], schema: dict[str, Any], model: Model = MAIN
+    ) -> tuple[Any, float]:
+        """Return an answer that follows the schema, and its cost."""
+        body = {
+            "model": model.name,
+            "messages": messages,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "max_tokens": MAX_JSON_TOKENS,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "answer", "strict": True, "schema": schema},
+            },
+        }
+        # Only one retry: the reply comes next and has its own.
+        reply = read_reply(self.post(body, retries=1))
+        try:
+            return json.loads(reply.text), reply.cost
+        except ValueError as error:
+            raise CallFailed("DeepInfra sent an answer that is not JSON.") from error
+
+    def post(self, body: dict[str, Any], retries: int) -> httpx.Response:
+        for attempt in range(retries + 1):
             if attempt:
                 self.sleep(2 ** (attempt - 1))
             try:
@@ -73,13 +102,13 @@ class DeepInfra:
                 problem = type(error).__name__
                 continue
             if response.is_success:
-                return read_reply(response)
+                return response
             problem = f"HTTP {response.status_code}"
             if response.status_code in ACCOUNT_STATUS:
                 raise AccountProblem(problem)
             if response.status_code not in RETRY_STATUS:
                 raise CallFailed(f"{problem}: {response.text[:300]}")
-        raise CallFailed(f"No answer after {RETRIES + 1} attempts. The last problem: {problem}")
+        raise CallFailed(f"No answer after {retries + 1} attempts. The last problem: {problem}")
 
 
 def read_reply(response: httpx.Response) -> Reply:

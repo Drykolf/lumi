@@ -10,7 +10,7 @@ log = logging.getLogger("uvicorn.error")
 
 # A tag in lumi-identity. Tags never move: to change the personality, publish a
 # new tag and write it here.
-VERSION = "v1.0.0"
+VERSION = "v1.1.0"
 URL = "https://api.github.com/repos/Drykolf/lumi-identity/contents/prompt/lumi.md"
 
 

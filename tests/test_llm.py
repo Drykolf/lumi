@@ -84,3 +84,17 @@ def test_does_not_retry_permanent_failures(deepinfra, status, error):
     with pytest.raises(error):
         client.ask(HELLO)
     assert len(client.requests) == 1
+
+
+def test_asks_for_an_answer_with_a_fixed_shape(deepinfra):
+    client = deepinfra(httpx.Response(503), answer('{"cambios": []}'))
+    assert client.ask_json(HELLO, {"type": "object"}) == ({"cambios": []}, 0.0005)
+    body = json.loads(client.requests[-1].content)
+    assert body["response_format"]["json_schema"]["schema"] == {"type": "object"}
+    assert body["temperature"] == 0
+
+
+def test_a_cut_off_json_is_a_failure(deepinfra):
+    client = deepinfra(answer('{"cambios": ['))
+    with pytest.raises(CallFailed, match="not JSON"):
+        client.ask_json(HELLO, {})
