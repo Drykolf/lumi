@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      # On the server, Dokploy creates this network.
+      - run: docker network create dokploy-network
       # --wait fails if the container never becomes healthy.
       - run: docker compose up --build --wait --wait-timeout 90
       - if: always()

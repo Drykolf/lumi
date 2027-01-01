@@ -1,0 +1,179 @@
+import hashlib
+import hmac
+import json
+import logging
+import sqlite3
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from lumi.app import app
+from lumi.config import load_settings
+from lumi.whatsapp import Waha
+
+KEY = "made-up-secret"
+OWNER = "573000000001"
+STRANGER = "573000000002"
+LID = "100000000000001@lid"
+
+
+@pytest.fixture
+def lumi(tmp_path, monkeypatch):
+    """Lumi running next to a made-up WAHA that knows who is behind each LID."""
+    monkeypatch.setenv("LUMI_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("WAHA_HMAC_KEY", KEY)
+    monkeypatch.setenv("WAHA_API_KEY", "made-up-key")
+    monkeypatch.setenv("OWNER_PHONE", "+57 300 000 0001")
+
+    def waha(request):
+        client.lookups.append(request)
+        return client.answer
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.lookups = []
+        client.answer = httpx.Response(200, json={"lid": LID, "pn": f"{OWNER}@c.us"})
+        app.state.waha = Waha("http://waha:3000", "made-up-key", httpx.MockTransport(waha))
+        client.db = tmp_path / "lumi.db"
+        yield client
+
+
+def message(sender=f"{OWNER}@c.us", body="hola", content=None, identifier="AAA1", **extra):
+    content = {"conversation": body} if content is None else content
+    return {
+        "event": "message",
+        "session": "default",
+        "payload": {
+            "id": f"false_{sender}_{identifier}",
+            "timestamp": 1798700000,
+            "from": sender,
+            "fromMe": False,
+            "body": body,
+            "_data": {"Info": {"SenderAlt": ""}, "Message": content},
+            **extra,
+        },
+    }
+
+
+def send(lumi, notice, key=KEY):
+    body = json.dumps(notice).encode()
+    signature = hmac.new(key.encode(), body, hashlib.sha512).hexdigest()
+    return lumi.post("/webhooks/waha", content=body, headers={"X-Webhook-Hmac": signature})
+
+
+def saved(lumi):
+    with sqlite3.connect(lumi.db) as connection:
+        return connection.execute(
+            "SELECT whatsapp_id, chat_id, sent_at, text, attachment FROM messages ORDER BY id"
+        ).fetchall()
+
+
+def test_saves_a_message_from_the_owner(lumi):
+    assert send(lumi, message()).status_code == 204
+    assert saved(lumi) == [("AAA1", f"{OWNER}@c.us", 1798700000, "hola", None)]
+
+
+def test_a_repeated_message_is_saved_once(lumi):
+    send(lumi, message())
+    assert send(lumi, message()).status_code == 204
+    # The same message can arrive under the LID instead of the phone.
+    assert send(lumi, message(sender=LID)).status_code == 204
+    assert len(saved(lumi)) == 1
+
+
+def test_rejects_notices_without_a_valid_signature(lumi):
+    assert send(lumi, message(), key="another-secret").status_code == 401
+    assert lumi.post("/webhooks/waha", json=message()).status_code == 401
+    odd = {"X-Webhook-Hmac": "ñ".encode("latin-1")}
+    assert lumi.post("/webhooks/waha", json=message(), headers=odd).status_code == 401
+    assert saved(lumi) == []
+
+
+def test_rejects_everything_when_the_secret_is_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("LUMI_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("WAHA_HMAC_KEY", raising=False)
+    with TestClient(app) as client:
+        assert send(client, message(), key="").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        message(sender=f"{STRANGER}@c.us"),
+        message(sender="120363000000000001@g.us", participant=f"{OWNER}@c.us"),
+        message(sender="status@broadcast"),
+        message(fromMe=True),
+        message(body=None, content={"somethingNewMessage": {"secret": 1}}),
+        {**message(), "event": "message.reaction"},
+    ],
+    ids=["stranger", "group", "status", "sent by Lumi", "unknown kind", "reaction"],
+)
+def test_ignores_everything_else(lumi, notice):
+    assert send(lumi, notice).status_code == 204
+    assert saved(lumi) == []
+
+
+def test_recognizes_the_owner_by_lid(lumi):
+    send(lumi, message(sender=LID))
+    assert len(saved(lumi)) == 1
+    (lookup,) = lumi.lookups
+    assert lookup.url.path == f"/api/default/lids/{LID}"
+    assert lookup.headers["X-Api-Key"] == "made-up-key"
+
+
+def test_uses_the_phone_that_comes_with_the_lid(lumi):
+    def notice(phone, identifier):
+        data = {
+            "Info": {"SenderAlt": f"{phone}:12@s.whatsapp.net"},
+            "Message": {"conversation": "hola"},
+        }
+        return message(sender=LID, identifier=identifier, _data=data)
+
+    send(lumi, notice(STRANGER, "AAA1"))
+    send(lumi, notice(OWNER, "AAA2"))
+    assert [row[0] for row in saved(lumi)] == ["AAA2"]
+    assert lumi.lookups == []
+
+
+@pytest.mark.parametrize("phone", [f"{STRANGER}@c.us", None])
+def test_ignores_the_lid_of_someone_else(lumi, phone):
+    lumi.answer = httpx.Response(200, json={"lid": LID, "pn": phone})
+    assert send(lumi, message(sender=LID)).status_code == 204
+    assert saved(lumi) == []
+
+
+def test_asks_for_another_delivery_when_waha_cannot_identify_the_sender(lumi, caplog):
+    lumi.answer = httpx.Response(500)
+    assert send(lumi, message(sender=LID)).status_code == 503
+    assert LID not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("content", "body", "attachment"),
+    [
+        ({"audioMessage": {"seconds": 3}}, None, "audio"),
+        ({"stickerMessage": {"height": 1}}, None, "sticker"),
+        ({"imageMessage": {"caption": "mira"}}, "mira", "image"),
+        ({"ephemeralMessage": {"message": {"videoMessage": {"seconds": 3}}}}, None, "video"),
+        # Answering a photo with text is only text.
+        (
+            {"extendedTextMessage": {"contextInfo": {"quotedMessage": {"imageMessage": {"a": 1}}}}},
+            "qué bonita",
+            None,
+        ),
+    ],
+)
+def test_records_what_was_attached(lumi, content, body, attachment):
+    send(lumi, message(body=body, content=content))
+    assert saved(lumi)[0][3:] == (body or "", attachment)
+
+
+def test_logs_show_no_text_numbers_or_keys(lumi, caplog):
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        send(lumi, message(body="un secreto"))
+        send(lumi, {"event": "session.status", "payload": {"status": "WORKING"}})
+    assert "Saved a message" in caplog.text
+    assert "WORKING" in caplog.text
+    for private in ("un secreto", OWNER, KEY):
+        assert private not in caplog.text
+        assert private not in repr(load_settings())
