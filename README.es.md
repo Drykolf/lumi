@@ -2,16 +2,16 @@
 
 [Read in English](README.md)
 
-Lumi es una compañera con personalidad propia que conversará por WhatsApp y
+Lumi es una compañera con personalidad propia que conversa por WhatsApp y
 recordará lo que se le cuenta. Este repositorio contiene el programa que la hace
 funcionar. Su personalidad vive en otro repositorio, que es privado.
 
 ## En qué etapa va
 
-**La etapa 3 está en curso: conectar WhatsApp.** El programa recibe los mensajes
-de su dueño, espera a que pasen nueve segundos sin uno nuevo y los responde todos
-de una vez. Falta vincular su número, hacer la copia de seguridad de la base y
-probarla en conversaciones reales.
+**La etapa 3 terminó: ya conversa por WhatsApp.** Lumi recibe los mensajes de su
+dueño, espera a que pasen nueve segundos sin uno nuevo y los responde todos de una
+vez. Solo responde a su dueño, en el chat privado. Ve los últimos 40 mensajes y
+todavía no puede ver ni oír archivos.
 
 Lo que sigue:
 
