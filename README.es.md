@@ -85,8 +85,11 @@ una llamada aparte al modelo decide qué guardar o corregir (`src/lumi/changes.p
 y los cambios se aplican cuando la respuesta se envía. `src/lumi/memory.py` decide
 en qué chats se puede usar cada recuerdo; todo empieza siendo privado.
 
-Por ahora todos los recuerdos van en el prompt, y Lumi todavía no puede buscar ni
-olvidar. Los números de tarjeta y las contraseñas evidentes se tapan antes de
+Cada respuesta recibe los recuerdos fijos, los pendientes y los otros 30 más cercanos
+al mensaje, por significado y por palabras (`src/lumi/search.py`).
+`Qwen/Qwen3-Embedding-4B` compara los significados; si tarda más de dos segundos,
+bastan las palabras. Si su dueño pregunta por algo más viejo, Lumi busca en los
+mensajes guardados. Todavía no puede olvidar. Los números de tarjeta y las contraseñas evidentes se tapan antes de
 guardar un mensaje.
 
 ## Su modelo de lenguaje

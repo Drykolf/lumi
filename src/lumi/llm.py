@@ -8,9 +8,19 @@ from typing import Any
 
 import httpx
 
-URL = "https://api.deepinfra.com/v1/openai/chat/completions"
+API = "https://api.deepinfra.com/v1/openai"
+URL = f"{API}/chat/completions"
 MAX_TOKENS = 2000
 RETRIES = 3
+# Turns texts into vectors that are close when they mean something similar. To
+# change it or its size, empty the "embedding" column in a migration.
+EMBEDDER = "Qwen/Qwen3-Embedding-4B"
+DIMENSIONS = 1024
+EMBED_SECONDS = 2
+QUESTION = (
+    "Instruct: Dado un mensaje de Jose, encuentra los datos sobre él que ayudan a responderlo\n"
+    "Query: "
+)
 # A long list of things to remember has to fit.
 MAX_JSON_TOKENS = 4000
 ACCOUNT_STATUS = {401, 402, 403}
@@ -91,6 +101,25 @@ class DeepInfra:
             return json.loads(reply.text), reply.cost
         except ValueError as error:
             raise CallFailed("DeepInfra sent an answer that is not JSON.") from error
+
+    def embed(self, texts: list[str], *, question: bool) -> list[list[float]]:
+        """Return the vector of each text. It gives up soon: there is a search by words."""
+        body = {
+            "model": EMBEDDER,
+            "input": [QUESTION + text if question else text for text in texts],
+            "dimensions": DIMENSIONS,
+            "encoding_format": "float",
+        }
+        try:
+            response = self.http.post(f"{API}/embeddings", json=body, timeout=EMBED_SECONDS)
+            response.raise_for_status()
+            found = sorted(response.json()["data"], key=lambda item: item["index"])
+            vectors = [item["embedding"] for item in found]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+            raise CallFailed(f"No vectors: {type(error).__name__}") from error
+        if [len(vector) for vector in vectors] != [DIMENSIONS] * len(texts):
+            raise CallFailed("DeepInfra sent vectors of another size.")
+        return vectors
 
     def post(self, body: dict[str, Any], retries: int) -> httpx.Response:
         for attempt in range(retries + 1):

@@ -10,7 +10,7 @@ import logging
 import sqlite3
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
@@ -26,11 +26,17 @@ BOGOTA = timezone(timedelta(hours=-5))
 # How many earlier messages help to understand what is being asked.
 CONTEXT = 8
 OWNER_CHAT = 1
+# Characters that the pinned memories can add up to, because they go in every reply.
+PROFILE = 4000
+DAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+MONTHS = (
+    "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre"
+).split()
 
 INSTRUCTIONS = """\
-Decides qué cambios de memoria pide Jose en sus MENSAJES NUEVOS. Lo anterior es solo contexto: \
-ya se atendió. Respondes solo JSON, con un cambio por cada cosa que pide y la lista vacía si \
-no pide ninguna.
+Decides qué cambios o búsquedas de memoria pide Jose en sus MENSAJES NUEVOS. Lo anterior \
+es solo contexto: ya se atendió. Respondes solo JSON, con un elemento por cada cosa que pide \
+y la lista vacía si no pide ninguna.
 
 ACCIONES
 - guardar: pide expresamente recordar, anotar o tener en cuenta algo, o dice que un recuerdo \
@@ -42,9 +48,14 @@ quién es. "corrige" es true si el apodo estaba asignado a otra persona por erro
 - compartir: dice que un recuerdo de la lista se puede usar en el grupo. "numero" es el de ese \
 recuerdo.
 - olvidar: pide olvidar o borrar algo. "texto" es qué.
+- buscar: pregunta por un nombre, un dato o algo que contó, hizo o le pasó antes, como "cómo se \
+llamaba", "cuánto era" o "te acuerdas de", y la respuesta exacta no está en LO QUE RECUERDAS ni \
+en la conversación. Ante la duda, busca. "texto" son de 3 a 8 palabras sueltas que pudieron \
+aparecer en esos mensajes: los nombres que menciona y sinónimos. No busques si pregunta qué \
+sabes de él en general, ni si pide una opinión, un consejo o un dato que no es de su vida.
 
-Contar algo del día, opinar, bromear o preguntar no es pedir que se recuerde. Nombrar a alguien \
-por un apodo que ya está en la lista tampoco.
+Contar algo del día, opinar o bromear no es pedir que se recuerde. Nombrar a alguien por un \
+apodo que ya está en la lista tampoco.
 
 LOS DEMÁS CAMPOS
 - persona: de quién trata, por su nombre, si no es de Jose. Si es de Jose, null.
@@ -62,7 +73,7 @@ def optional(kind: str) -> dict[str, Any]:
 
 
 FIELDS = {
-    "accion": {"type": "string", "enum": ["guardar", "apodo", "compartir", "olvidar"]},
+    "accion": {"type": "string", "enum": ["guardar", "apodo", "compartir", "olvidar", "buscar"]},
     "texto": {"type": "string"},
     "numero": optional("integer"),
     "persona": optional("string"),
@@ -99,6 +110,8 @@ class Decision:
 
     changes: list[dict[str, Any]]
     notes: list[str]
+    # Words to look for in the old messages.
+    searches: list[str] = field(default_factory=list)
     cost: float = 0.0
 
 
@@ -155,6 +168,8 @@ def check(
     texts = {simplify(memory.text) for memory in memories}
     changes: list[dict[str, Any]] = []
     notes: list[str] = []
+    searches: list[str] = []
+    profile = sum(len(memory.text) for memory in memories if memory.pinned)
     for item in wanted:
         action, text = item["accion"], item["texto"].strip()
         person = (item["persona"] or "").strip() or None
@@ -162,6 +177,10 @@ def check(
             person = None
         target = known.get(item["numero"])
         sources = [new[n - 1].id for n in item["mensajes"] if 1 <= n <= len(new)]
+        if action == "buscar":
+            if text:
+                searches.append(text)
+            continue
         if (item["es_clave"] or HIDDEN in text) and action != "olvidar":
             notes.append("NO se guardó una clave o un dato bancario: eso nunca se guarda")
         elif action == "olvidar":
@@ -198,6 +217,9 @@ def check(
         else:
             texts.add(simplify(text))
             kind, happened_on, expires_at = place_in_time(item["tipo"], item["fecha"], now)
+            pinned = item["fijo"] and profile + len(text) <= PROFILE
+            if pinned:
+                profile += len(text)
             changes.append(
                 {
                     "do": "save",
@@ -206,7 +228,7 @@ def check(
                     "kind": kind,
                     "happened_on": happened_on,
                     "expires_at": expires_at,
-                    "pinned": item["fijo"],
+                    "pinned": pinned,
                     "shared": item["para_grupo"],
                     "replaces": target.id if target else None,
                     "sources": sources or [message.id for message in new],
@@ -217,7 +239,7 @@ def check(
                 if target
                 else f"guardado: «{text}»"
             )
-    return Decision(changes, notes, cost)
+    return Decision(changes, notes, searches, cost)
 
 
 def place_in_time(kind: str, day: str | None, now: float) -> tuple[str, str | None, int | None]:
@@ -339,6 +361,12 @@ def simplify(text: str) -> str:
     """Leave out accents, capitals and the final period, to compare texts."""
     plain = unicodedata.normalize("NFD", text.casefold().strip().rstrip("."))
     return "".join(letter for letter in plain if not unicodedata.combining(letter))
+
+
+def describe_day(moment: float) -> str:
+    """Write a date in Spanish, the way the personality does."""
+    day = datetime.fromtimestamp(moment, BOGOTA)
+    return f"{DAYS[day.weekday()]} {day.day} de {MONTHS[day.month - 1]} de {day.year}"
 
 
 def describe(memory: Memory) -> str:

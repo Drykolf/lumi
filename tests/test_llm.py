@@ -3,7 +3,16 @@ import json
 import httpx
 import pytest
 
-from lumi.llm import MAIN, RESERVE, RETRIES, AccountProblem, CallFailed, DeepInfra, Reply
+from lumi.llm import (
+    DIMENSIONS,
+    MAIN,
+    RESERVE,
+    RETRIES,
+    AccountProblem,
+    CallFailed,
+    DeepInfra,
+    Reply,
+)
 
 HELLO = [{"role": "user", "content": "hola"}]
 
@@ -98,3 +107,29 @@ def test_a_cut_off_json_is_a_failure(deepinfra):
     client = deepinfra(answer('{"cambios": ['))
     with pytest.raises(CallFailed, match="not JSON"):
         client.ask_json(HELLO, {})
+
+
+def vectors(*numbers):
+    # DeepInfra may not keep the order.
+    data = [{"index": n, "embedding": [x] * DIMENSIONS} for n, x in enumerate(numbers)]
+    return httpx.Response(200, json={"data": data[::-1]})
+
+
+def test_asks_for_vectors_in_order(deepinfra):
+    client = deepinfra(vectors(0.1, 0.2), vectors(0.3))
+    assert [v[0] for v in client.embed(["a", "b"], question=False)] == [0.1, 0.2]
+    client.embed(["a"], question=True)
+    plain, question = (json.loads(request.content)["input"] for request in client.requests)
+    assert plain == ["a", "b"]
+    assert question[0].startswith("Instruct:") and question[0].endswith("a")
+
+
+@pytest.mark.parametrize(
+    "response",
+    [httpx.ReadTimeout("slow"), httpx.Response(503), httpx.Response(200, json={}), vectors(0.1)],
+)
+def test_vectors_are_not_retried(deepinfra, response):
+    client = deepinfra(response)
+    with pytest.raises(CallFailed):
+        client.embed(["a", "b"], question=False)
+    assert len(client.requests) == 1

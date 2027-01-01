@@ -5,13 +5,13 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 import httpx
 
-from lumi import changes, db, memory
-from lumi.changes import BOGOTA, OWNER_CHAT, Decision
+from lumi import changes, db, memory, search
+from lumi.changes import BOGOTA, OWNER_CHAT
 from lumi.llm import MAIN, CallFailed, DeepInfra
 from lumi.personality import Personality
 from lumi.whatsapp import Waha, read_message
@@ -31,10 +31,6 @@ NOTICE = "Se me cayó la conexión. Apenas vuelva te respondo."
 # How many messages the model sees, counting both sides.
 CONTEXT = 40
 
-DAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
-MONTHS = (
-    "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre"
-).split()
 NOTES = {
     "audio": "un audio",
     "image": "una foto",
@@ -178,6 +174,7 @@ class Conversation:
             draft = self.check_unsent() or self.write_reply()
             if draft:
                 self.send(draft)
+                self.add_missing_vectors()
         except (CallFailed, NoPersonality, httpx.HTTPError) as error:
             detail = type(error).__name__ if isinstance(error, httpx.HTTPError) else error
             log.error("Could not reply: %s", detail)
@@ -218,14 +215,29 @@ class Conversation:
             raise NoPersonality("there is no personality")
         history = db.history(self.path, CONTEXT)
         started = self.clock()
-        memories = memory.memories(self.path, OWNER_CHAT, started)
+        new = db.new_messages(self.path)
         aliases = memory.aliases(self.path, OWNER_CHAT)
-        decision = self.decide(history, memories, aliases, started)
+        memories = search.choose(
+            self.path,
+            self.model.embed,
+            "\n".join(message.text for message in new),
+            memory.memories(self.path, OWNER_CHAT, started),
+            aliases,
+        )
+        decision = changes.decide(
+            self.model.ask_json,
+            # The new messages are the last ones of the history.
+            before=history[: -len(new)],
+            new=new,
+            memories=memories,
+            aliases=aliases,
+            today=describe(started),
+            now=started,
+        )
+        notes = decision.notes + [self.look_for(text, history) for text in decision.searches]
         try:
             reply = self.model.ask(
-                build_prompt(
-                    self.personality.text, history, started, memories, aliases, decision.notes
-                )
+                build_prompt(self.personality.text, history, started, memories, aliases, notes)
             )
             if not reply.text:
                 raise CallFailed("the model answered with an empty text")
@@ -250,24 +262,23 @@ class Conversation:
             ),
         )
 
-    def decide(
-        self,
-        history: list[db.Line],
-        memories: list[memory.Memory],
-        aliases: list[memory.Alias],
-        now: float,
-    ) -> Decision:
-        new = db.new_messages(self.path)
-        return changes.decide(
-            self.model.ask_json,
-            # The new messages are the last ones of the history.
-            before=history[: -len(new)],
-            new=new,
-            memories=memories,
-            aliases=aliases,
-            today=describe(now),
-            now=now,
+    def look_for(self, text: str, history: list[db.Line]) -> str:
+        # The search doesn't include the notices.
+        visible = sum(1 for line in history if line.text != NOTICE)
+        found = search.old_messages(self.path, text, visible)
+        if not found:
+            return f"se buscó «{text}» en los mensajes viejos y NO apareció nada"
+        return (
+            f"se buscó «{text}» en los mensajes viejos. Esto es lo más parecido y puede no ser "
+            f"lo que pregunta; si no lo es, dile que no aparece. {' / '.join(found)}"
         )
+
+    def add_missing_vectors(self) -> None:
+        try:
+            search.add_missing_vectors(self.path, self.model.embed)
+        except CallFailed as error:
+            # They are found by words until the next attempt.
+            log.warning("Could not calculate the vectors: %s", error)
 
     def send_notice(self, chat_id: str) -> None:
         # Saved first: missing a notice is better than repeating it.
@@ -323,6 +334,4 @@ def build_prompt(
 
 def describe(moment: float) -> str:
     """Write a date the way the personality does: in Spanish."""
-    date = datetime.fromtimestamp(moment, UTC).astimezone(BOGOTA)
-    month = MONTHS[date.month - 1]
-    return f"{DAYS[date.weekday()]} {date.day} de {month} de {date.year}, {date:%H:%M}"
+    return f"{changes.describe_day(moment)}, {datetime.fromtimestamp(moment, BOGOTA):%H:%M}"
