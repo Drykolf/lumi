@@ -9,12 +9,13 @@ funcionar. Su personalidad vive en otro repositorio, que es privado.
 ## En qué etapa va
 
 **La etapa 3 está en curso: conectar WhatsApp.** El programa recibe los mensajes
-de su dueño y los guarda en SQLite. Todavía no responde: el código que llama al
-modelo está listo, pero nada lo usa.
+de su dueño, espera a que pasen nueve segundos sin uno nuevo y los responde todos
+de una vez. Todavía no se recupera de todas las fallas, así que su número aún no
+está vinculado.
 
 Lo que sigue:
 
-- Resto de la etapa 3: responder y recuperarse de fallas.
+- Resto de la etapa 3: recuperarse de fallas y vincular su número.
 - Etapa 4: memoria, personas y apodos.
 - Etapas 5 a 8: grupo de WhatsApp, búsqueda en internet, imágenes, audios y stickers.
 

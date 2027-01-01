@@ -1,4 +1,4 @@
-"""WhatsApp, through WAHA: checks its notices and reads the owner's messages."""
+"""WhatsApp, through WAHA: reads the owner's messages and sends the replies."""
 
 import hashlib
 import hmac
@@ -59,6 +59,15 @@ class Waha:
         response = self.http.get(f"/api/{SESSION}/lids/{lid}")
         response.raise_for_status()
         return response.json().get("pn")
+
+    def send_text(self, chat_id: str, text: str) -> None:
+        response = self.http.post(
+            "/api/sendText",
+            # Without the preview, WAHA doesn't open the links Lumi writes.
+            json={"session": SESSION, "chatId": chat_id, "text": text, "linkPreview": False},
+            timeout=60,
+        )
+        response.raise_for_status()
 
 
 def read_message(payload: dict[str, Any], owner_phone: str, waha: Waha) -> Message | None:

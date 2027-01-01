@@ -1,4 +1,4 @@
-"""Lumi's web server. It receives WhatsApp messages and reports its health."""
+"""Lumi's web server. It receives WhatsApp messages, replies and reports its health."""
 
 import json
 import logging
@@ -13,6 +13,8 @@ from fastapi.concurrency import run_in_threadpool
 
 from lumi import db, personality
 from lumi.config import load_settings
+from lumi.conversation import Conversation
+from lumi.llm import DeepInfra
 from lumi.whatsapp import Waha, is_signed, read_message
 
 # Uvicorn already sends this logger to the container logs.
@@ -39,8 +41,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             log.info("%s: configured.", name)
         else:
             log.warning("%s: missing.", name)
-    app.state.personality = personality.load(settings.personality_dir, settings.identity_token)
+    app.state.conversation = Conversation(
+        settings.db_path,
+        DeepInfra(settings.deepinfra_api_key),
+        app.state.waha,
+        lambda: personality.load(settings.personality_dir, settings.identity_token),
+    )
+    app.state.conversation.start()
     yield
+    app.state.conversation.stop()
 
 
 app = FastAPI(title="Lumi", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -83,3 +92,4 @@ def handle_notice(notice: dict[str, Any]) -> None:
         raise HTTPException(status_code=503, detail="sender unknown") from None
     if message and db.save_message(settings.db_path, message):
         log.info("Saved a message from the owner.")
+        app.state.conversation.message_saved()
