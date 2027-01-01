@@ -9,12 +9,13 @@ Her personality lives in a separate, private repository.
 ## Current stage
 
 **Stage 3 is in progress: connecting WhatsApp.** The program receives its owner's
-messages and stores them in SQLite. It does not reply yet: the code that calls
-the model is ready, but nothing uses it.
+messages, waits until nine seconds pass without a new one and replies to all of
+them at once. It still can't recover from every failure, so her number isn't
+linked yet.
 
 What comes next:
 
-- Rest of stage 3: reply and recover from failures.
+- Rest of stage 3: recover from failures and link her number.
 - Stage 4: memory, people and nicknames.
 - Stages 5 to 8: WhatsApp group, web search, images, voice notes and stickers.
 
