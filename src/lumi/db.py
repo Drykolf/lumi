@@ -58,6 +58,86 @@ MIGRATIONS = [
         saved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
     );
     """,
+    """
+    CREATE TABLE people (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        is_owner INTEGER NOT NULL DEFAULT 0 CHECK (is_owner IN (0, 1))
+    );
+    CREATE UNIQUE INDEX only_one_owner ON people (is_owner) WHERE is_owner;
+    -- WhatsApp can name the same chat by phone or by LID, so memories point here.
+    CREATE TABLE chats (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('private', 'group')),
+        name TEXT NOT NULL,
+        -- Who is on the other side. Only private chats have one.
+        person_id INTEGER REFERENCES people (id),
+        CHECK ((kind = 'private') = (person_id IS NOT NULL))
+    );
+    INSERT INTO people (id, name, is_owner) VALUES (1, 'Jose', 1);
+    INSERT INTO chats (id, kind, name, person_id) VALUES (1, 'private', 'Jose', 1);
+
+    -- The scope says where something can be used besides the owner's chat:
+    --   private: nowhere else.
+    --   chat: in the group where it was said.
+    --   person: in the groups where the person it is about is present.
+    --   everyone: in any known group.
+    CREATE TABLE aliases (
+        id INTEGER PRIMARY KEY,
+        alias TEXT NOT NULL,
+        person_id INTEGER NOT NULL REFERENCES people (id),
+        chat_id INTEGER NOT NULL REFERENCES chats (id),
+        scope TEXT NOT NULL DEFAULT 'private'
+            CHECK (scope IN ('private', 'chat', 'person', 'everyone'))
+    );
+    CREATE TABLE memories (
+        id INTEGER PRIMARY KEY,
+        text TEXT NOT NULL,
+        -- Who it is about. Empty if it is about nobody in particular.
+        person_id INTEGER REFERENCES people (id),
+        -- Where it was said.
+        chat_id INTEGER NOT NULL REFERENCES chats (id),
+        scope TEXT NOT NULL DEFAULT 'private'
+            CHECK (scope IN ('private', 'chat', 'person', 'everyone')),
+        kind TEXT NOT NULL DEFAULT 'fact' CHECK (kind IN ('fact', 'event', 'task')),
+        pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+        -- Only active memories are used.
+        status TEXT NOT NULL DEFAULT 'proposed'
+            CHECK (status IN ('proposed', 'active', 'rejected', 'replaced')),
+        -- 1 if the owner asked to remember it, 0 if Lumi deduced it.
+        requested INTEGER NOT NULL CHECK (requested IN (0, 1)),
+        -- The day of an event, as 2027-01-31.
+        happened_on TEXT,
+        -- Seconds since 1970. From then on it is not used.
+        expires_at INTEGER,
+        replaces INTEGER REFERENCES memories (id),
+        embedding BLOB,
+        saved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    -- The messages each memory came from, with the exact words.
+    CREATE TABLE memory_sources (
+        memory_id INTEGER NOT NULL REFERENCES memories (id) ON DELETE CASCADE,
+        message_id INTEGER NOT NULL REFERENCES messages (id),
+        -- Empty if the message was forgotten.
+        quote TEXT,
+        PRIMARY KEY (memory_id, message_id)
+    );
+    -- Each run of the nightly process.
+    CREATE TABLE nights (
+        id INTEGER PRIMARY KEY,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER,
+        last_message_id INTEGER REFERENCES messages (id),
+        cost REAL NOT NULL DEFAULT 0,
+        error TEXT
+    );
+    -- Forgotten rows stay without their text. If they were deleted, WAHA would
+    -- deliver the message again and Lumi would answer it twice.
+    ALTER TABLE messages ADD COLUMN forgotten_at INTEGER;
+    ALTER TABLE replies ADD COLUMN forgotten_at INTEGER;
+    -- JSON with the changes to memory that are applied when the reply is sent.
+    ALTER TABLE replies ADD COLUMN memory_changes TEXT;
+    """,
 ]
 
 
