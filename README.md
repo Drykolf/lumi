@@ -14,7 +14,7 @@ the model is ready, but nothing uses it.
 
 What comes next:
 
-- Rest of stage 3: load her personality, reply and recover from failures.
+- Rest of stage 3: reply and recover from failures.
 - Stage 4: memory, people and nicknames.
 - Stages 5 to 8: WhatsApp group, web search, images, voice notes and stickers.
 
@@ -60,6 +60,16 @@ that are not signed with `WAHA_HMAC_KEY`, and only stores private messages from
 `OWNER_PHONE`.
 
 Link her number only on the server. A second linked copy would reply too.
+
+## Her personality
+
+It is the text `prompt/lumi.md` in the private repository `lumi-identity`. Lumi
+downloads the version written in `src/lumi/personality.py` and keeps a copy next
+to the database, so GitHub is needed only once per version. If a download fails,
+she uses the last one she got.
+
+To change it, publish a new tag in `lumi-identity` and change `VERSION` in a pull
+request. Never move a tag: Lumi would keep using her copy of the old text.
 
 ## Her language model
 

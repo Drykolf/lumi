@@ -14,7 +14,7 @@ modelo está listo, pero nada lo usa.
 
 Lo que sigue:
 
-- Resto de la etapa 3: cargar su personalidad, responder y recuperarse de fallas.
+- Resto de la etapa 3: responder y recuperarse de fallas.
 - Etapa 4: memoria, personas y apodos.
 - Etapas 5 a 8: grupo de WhatsApp, búsqueda en internet, imágenes, audios y stickers.
 
@@ -61,6 +61,17 @@ mensajes privados de `OWNER_PHONE`.
 
 Su número se vincula solo en el servidor. Una segunda copia vinculada también
 respondería.
+
+## Su personalidad
+
+Es el texto `prompt/lumi.md` del repositorio privado `lumi-identity`. Lumi
+descarga la versión escrita en `src/lumi/personality.py` y guarda una copia junto
+a la base de datos, así que solo necesita GitHub una vez por versión. Si una
+descarga falla, usa la última que obtuvo.
+
+Para cambiarla, se publica una etiqueta nueva en `lumi-identity` y se cambia
+`VERSION` en un pull request. Una etiqueta nunca se mueve: Lumi seguiría usando
+su copia del texto anterior.
 
 ## Su modelo de lenguaje
 

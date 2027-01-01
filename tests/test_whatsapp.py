@@ -23,6 +23,7 @@ def lumi(tmp_path, monkeypatch):
     """Lumi running next to a made-up WAHA that knows who is behind each LID."""
     monkeypatch.setenv("LUMI_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("WAHA_HMAC_KEY", KEY)
+    monkeypatch.delenv("LUMI_IDENTITY_TOKEN", raising=False)
     monkeypatch.setenv("WAHA_API_KEY", "made-up-key")
     monkeypatch.setenv("OWNER_PHONE", "+57 300 000 0001")
 
@@ -92,6 +93,7 @@ def test_rejects_notices_without_a_valid_signature(lumi):
 def test_rejects_everything_when_the_secret_is_missing(tmp_path, monkeypatch):
     monkeypatch.setenv("LUMI_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("WAHA_HMAC_KEY", raising=False)
+    monkeypatch.delenv("LUMI_IDENTITY_TOKEN", raising=False)
     with TestClient(app) as client:
         assert send(client, message(), key="").status_code == 401
 

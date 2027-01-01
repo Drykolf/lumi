@@ -13,6 +13,7 @@ services:
       WAHA_API_KEY: ${WAHA_API_KEY:-}
       WAHA_HMAC_KEY: ${WAHA_HMAC_KEY:-}
       OWNER_PHONE: ${OWNER_PHONE:-}
+      LUMI_IDENTITY_TOKEN: ${LUMI_IDENTITY_TOKEN:-}
     volumes:
       # Each deployment replaces the container; this volume is kept.
       # The database lives here.
