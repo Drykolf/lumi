@@ -59,8 +59,20 @@ def rank(
         name, alias = words(item.name), words(item.alias)
         if (name and set(name) <= set(asked)) or (alias and set(alias) <= set(asked)):
             asked += name + alias
-    by_words = score_words(asked, [words(item.text) for item in memories])
-    by_meaning = score_meaning(path, embed, text, memories)
+    rows = [(item.id, item.text) for item in memories]
+    return [memories[n] for n in rank_texts(path, embed, text, rows, asked)]
+
+
+def rank_texts(
+    path: Path,
+    embed: Embed,
+    text: str,
+    rows: list[tuple[int, str]],
+    asked: list[str] | None = None,
+) -> list[int]:
+    """Return the positions of the memories, given by id and text, closest first."""
+    by_words = score_words(asked or words(text), [words(row[1]) for row in rows])
+    by_meaning = score_meaning(path, embed, text, [row[0] for row in rows])
     points = Counter[int]()
     for scores in (by_words, by_meaning):
         found = sorted((n for n in scores if scores[n] > 0), key=lambda n: -scores[n])
@@ -68,11 +80,10 @@ def rank(
             # The usual way to join two rankings whose scores can't be compared.
             points[n] += 1 / (60 + place)
     # Without any points, the newest go first.
-    order = sorted(range(len(memories)), key=lambda n: (-points[n], -memories[n].id))
-    return [memories[n] for n in order]
+    return sorted(range(len(rows)), key=lambda n: (-points[n], -rows[n][0]))
 
 
-def score_meaning(path: Path, embed: Embed, text: str, memories: list[Memory]) -> dict[int, float]:
+def score_meaning(path: Path, embed: Embed, text: str, memories: list[int]) -> dict[int, float]:
     try:
         (asked,) = embed([text], question=True)
     except (CallFailed, ValueError) as error:
@@ -80,9 +91,9 @@ def score_meaning(path: Path, embed: Embed, text: str, memories: list[Memory]) -
         return {}
     vectors = load_vectors(path)
     return {
-        n: math.sumprod(asked, vectors[item.id])
-        for n, item in enumerate(memories)
-        if item.id in vectors and len(vectors[item.id]) == len(asked)
+        n: math.sumprod(asked, vectors[memory_id])
+        for n, memory_id in enumerate(memories)
+        if memory_id in vectors and len(vectors[memory_id]) == len(asked)
     }
 
 
@@ -112,15 +123,18 @@ def old_messages(path: Path, text: str, visible: int) -> list[str]:
     lines = db.said(path)[:-visible]
     scores = score_words(words(text), [words(line.text) for line in lines])
     best = sorted(scores, key=lambda n: (-scores[n], -n))[:MESSAGES]
-    around = sorted(
-        {m for n in best for m in range(n - AROUND, n + AROUND + 1) if 0 <= m < len(lines)}
-    )
+    around = with_neighbors(best, len(lines))
     return [
         f"{describe_day(lines[n].sent_at)}, {'Lumi' if lines[n].from_lumi else 'Jose'}: "
         f"«{lines[n].text[:EXCERPT]}»"
         for n in around
         if lines[n].text
     ]
+
+
+def with_neighbors(matches: list[int], total: int, around: int = AROUND) -> list[int]:
+    """Add the positions around each match."""
+    return sorted({m for n in matches for m in range(n - around, n + around + 1) if 0 <= m < total})
 
 
 def add_missing_vectors(path: Path, embed: Embed) -> None:

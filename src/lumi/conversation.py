@@ -2,15 +2,17 @@
 
 import json
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 
-from lumi import changes, db, memory, search
+from lumi import changes, db, memory, review, search
 from lumi.changes import BOGOTA, OWNER_CHAT
 from lumi.llm import MAIN, CallFailed, DeepInfra
 from lumi.personality import Personality
@@ -30,6 +32,8 @@ OUTAGE = 300
 NOTICE = "Se me cayó la conexión. Apenas vuelva te respondo."
 # How many messages the model sees, counting both sides.
 CONTEXT = 40
+# How many memories she sees when asked for everything she knows.
+EVERYTHING = 300
 
 NOTES = {
     "audio": "un audio",
@@ -78,6 +82,9 @@ class Conversation:
         self.catch_up_at = clock()
         # The chat where "typing…" is showing.
         self.typing_in: str | None = None
+        # Whether erased text may still be in the database files. After a restart,
+        # nobody knows, so they are cleaned once.
+        self.must_clean = True
         # When the model started failing.
         self.failing_since: float | None = None
         self.thread = threading.Thread(target=self.run, name="conversation", daemon=True)
@@ -175,6 +182,7 @@ class Conversation:
             if draft:
                 self.send(draft)
                 self.add_missing_vectors()
+                self.clean()
         except (CallFailed, NoPersonality, httpx.HTTPError) as error:
             detail = type(error).__name__ if isinstance(error, httpx.HTTPError) else error
             log.error("Could not reply: %s", detail)
@@ -217,13 +225,10 @@ class Conversation:
         started = self.clock()
         new = db.new_messages(self.path)
         aliases = memory.aliases(self.path, OWNER_CHAT)
-        memories = search.choose(
-            self.path,
-            self.model.embed,
-            "\n".join(message.text for message in new),
-            memory.memories(self.path, OWNER_CHAT, started),
-            aliases,
-        )
+        known = memory.memories(self.path, OWNER_CHAT, started)
+        text = "\n".join(message.text for message in new)
+        memories = search.choose(self.path, self.model.embed, text, known, aliases)
+        shown = review.last_shown(self.path)
         decision = changes.decide(
             self.model.ask_json,
             # The new messages are the last ones of the history.
@@ -233,8 +238,24 @@ class Conversation:
             aliases=aliases,
             today=describe(started),
             now=started,
+            shown=shown is not None,
         )
-        notes = decision.notes + [self.look_for(text, history) for text in decision.searches]
+        outcome = self.review(decision, shown, new)
+        notes = decision.notes + outcome.notes
+        notes += [self.look_for(text, history) for text in decision.searches]
+        if decision.everything:
+            memories = known[-EVERYTHING:]
+            notes.append(
+                f"recuerdas {len(known)} cosas y aquí ves {len(memories)}; resúmelas por temas "
+                "y ofrécele seguir con alguno"
+            )
+        wanted = decision.changes + outcome.changes
+        if outcome.text and not notes:
+            # Nothing else to say, so the model is not needed.
+            cost = decision.cost + outcome.cost
+            return self.save_draft(pending, outcome.text, "code", cost, wanted)
+        if outcome.text:
+            notes.append("lo de borrar o revisar se le dice aparte: no lo menciones")
         try:
             reply = self.model.ask(
                 build_prompt(self.personality.text, history, started, memories, aliases, notes)
@@ -250,17 +271,40 @@ class Conversation:
         if self.clock() < self.due:
             log.info("Discarded a draft: a new message arrived.")
             return None
+        text = f"{reply.text}\n\n{outcome.text}".strip()
+        return self.save_draft(
+            pending, text, MAIN.name, decision.cost + outcome.cost + reply.cost, wanted
+        )
+
+    def save_draft(
+        self, pending: db.Pending, text: str, model: str, cost: float, wanted: list[dict[str, Any]]
+    ) -> db.Draft | None:
         return db.save_reply(
             self.path,
             pending,
-            text=reply.text,
-            model=MAIN.name,
-            cost=reply.cost + decision.cost,
+            text=text,
+            model=model,
+            cost=cost,
             personality=self.personality.version,
-            memory_changes=(
-                json.dumps(decision.changes, ensure_ascii=False) if decision.changes else None
-            ),
+            memory_changes=json.dumps(wanted, ensure_ascii=False) if wanted else None,
         )
+
+    def review(
+        self, decision: changes.Decision, shown: review.Shown | None, new: list[db.NewMessage]
+    ) -> review.Outcome:
+        """Look for what to forget, show what was learned or follow the answer to a list."""
+        if decision.answer and shown:
+            outcome = review.answer(
+                shown, *decision.answer, text="\n".join(message.text for message in new)
+            )
+            if decision.forget:
+                outcome.notes.append("NO se borró lo otro que pidió olvidar: dile que lo repita")
+            return outcome
+        if decision.forget:
+            return review.look_for(
+                self.path, self.model.ask_json, self.model.embed, decision.forget, new
+            )
+        return review.show_proposals(self.path) if decision.learned else review.Outcome()
 
     def look_for(self, text: str, history: list[db.Line]) -> str:
         # The search doesn't include the notices.
@@ -272,6 +316,15 @@ class Conversation:
             f"se buscó «{text}» en los mensajes viejos. Esto es lo más parecido y puede no ser "
             f"lo que pregunta; si no lo es, dile que no aparece. {' / '.join(found)}"
         )
+
+    def clean(self) -> None:
+        if not self.must_clean:
+            return
+        try:
+            db.clean(self.path)
+            self.must_clean = False
+        except sqlite3.Error as error:
+            log.warning("Could not clean the database, will try again: %s", type(error).__name__)
 
     def add_missing_vectors(self) -> None:
         try:
@@ -294,8 +347,26 @@ class Conversation:
 
     def mark_sent(self, draft: db.Draft) -> None:
         delay = self.clock() - self.last_message
-        db.mark_sent(self.path, draft.id, int(self.clock()), delay, changes.apply)
+        db.mark_sent(self.path, draft.id, int(self.clock()), delay, self.apply)
         log.info("Replied %.1f seconds after the last message.", delay)
+
+    def apply(
+        self, connection: sqlite3.Connection, pending: str, reply_id: int, now: int
+    ) -> str | None:
+        """Change the memory as the reply says. Return the list it shows, if any."""
+        wanted = json.loads(pending)
+        changes.apply(connection, wanted)
+        waiting = None
+        for change in wanted:
+            if change["do"] == "show":
+                waiting = json.dumps({"kind": change["kind"], "items": change["items"]})
+            elif change["do"] == "review":
+                review.apply_review(connection, change)
+            elif change["do"] == "forget":
+                # The last one, because it also erases this conversation.
+                review.forget(connection, change, reply_id, now)
+                self.must_clean = True
+        return waiting
 
 
 def build_prompt(

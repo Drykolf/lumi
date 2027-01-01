@@ -85,7 +85,14 @@ which chats may use each memory; everything starts out private.
 Each reply gets the pinned memories, the pending tasks and the 30 others closest to
 the message, by meaning and by words (`src/lumi/search.py`). `Qwen/Qwen3-Embedding-4B`
 compares the meanings; if it takes over two seconds, words are enough. If the owner
-asks about something older, Lumi searches the stored messages. She can't forget yet.
+asks about something older, Lumi searches the stored messages.
+
+To forget something, she shows what she found and waits for a "sí", which is only
+valid for that list (`src/lumi/review.py`). Then she erases the memories with their
+earlier versions, the text of the messages about it and the request itself. The empty
+rows stay, so WAHA can't bring the messages back. WhatsApp, WAHA and the backups keep
+their own copies.
+
 Card numbers and obvious passwords are covered before a message is stored.
 
 ## Her language model

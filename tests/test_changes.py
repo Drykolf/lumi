@@ -34,8 +34,11 @@ def world(tmp_path):
 def say(world, text, *changes):
     """Write something, let Lumi answer and return the result she was told."""
     world.changes = list(changes)
+    asked = len(world.prompts)
     world.write(text)
     world.wait(30)
+    if len(world.prompts) == asked:
+        return ""  # The code wrote the reply.
     return world.prompts[-1][-1]["content"].partition("[Resultado real")[2]
 
 
@@ -156,7 +159,7 @@ def test_something_private_reaches_the_group_only_when_told(world):
     [
         (change("guardar", "La clave es patito.", es_clave=True), "NO se guardó una clave"),
         (change("guardar", "La clave es [dato tapado]."), "NO se guardó una clave"),
-        (change("olvidar", "lo del viaje"), "NO se borró nada"),
+        (change("olvidar", "lo del viaje"), "NO se borró nada: no hay nada guardado"),
         (change("compartir", "", numero=8), "NO se compartió nada"),
         (change("apodo", "Mono"), "falta saber de quién es"),
         (change("guardar", " "), "NO se guardó nada"),
