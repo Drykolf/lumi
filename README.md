@@ -2,16 +2,16 @@
 
 [Leer en español](README.es.md)
 
-Lumi is a companion with her own personality who will chat over WhatsApp and
-remember what people tell her. This repository holds the program that runs her.
+Lumi is a companion with her own personality who chats over WhatsApp and
+will remember what people tell her. This repository holds the program that runs her.
 Her personality lives in a separate, private repository.
 
 ## Current stage
 
-**Stage 3 is in progress: connecting WhatsApp.** The program receives its owner's
+**Stage 3 is finished: she chats over WhatsApp.** Lumi receives her owner's
 messages, waits until nine seconds pass without a new one and replies to all of
-them at once. What is left is linking her number, backing up the database and
-trying it in real conversations.
+them at once. She only answers her owner, in the private chat. She sees the last
+40 messages and can't see or hear attachments yet.
 
 What comes next:
 
