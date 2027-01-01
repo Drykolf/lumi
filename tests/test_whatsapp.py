@@ -28,13 +28,15 @@ def lumi(tmp_path, monkeypatch):
     monkeypatch.setenv("OWNER_PHONE", "+57 300 000 0001")
 
     def waha(request):
+        if request.url.path == "/api/sessions/default":
+            return httpx.Response(200, json={"status": "STARTING"})
         client.lookups.append(request)
         return client.answer
 
+    monkeypatch.setattr("lumi.app.Waha", lambda url, key: Waha(url, key, httpx.MockTransport(waha)))
     with TestClient(app, raise_server_exceptions=False) as client:
         client.lookups = []
         client.answer = httpx.Response(200, json={"lid": LID, "pn": f"{OWNER}@c.us"})
-        app.state.waha = Waha("http://waha:3000", "made-up-key", httpx.MockTransport(waha))
         client.db = tmp_path / "lumi.db"
         yield client
 
@@ -93,6 +95,8 @@ def test_rejects_notices_without_a_valid_signature(lumi):
 def test_rejects_everything_when_the_secret_is_missing(tmp_path, monkeypatch):
     monkeypatch.setenv("LUMI_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("WAHA_HMAC_KEY", raising=False)
+    # Without the owner's number, Lumi doesn't call WAHA.
+    monkeypatch.delenv("OWNER_PHONE", raising=False)
     monkeypatch.delenv("LUMI_IDENTITY_TOKEN", raising=False)
     with TestClient(app) as client:
         assert send(client, message(), key="").status_code == 401
@@ -179,3 +183,12 @@ def test_logs_show_no_text_numbers_or_keys(lumi, caplog):
     for private in ("un secreto", OWNER, KEY):
         assert private not in caplog.text
         assert private not in repr(load_settings())
+
+
+def test_looks_for_missed_messages_when_whatsapp_connects(lumi, monkeypatch):
+    calls = []
+    monkeypatch.setattr(app.state.conversation, "connected", lambda: calls.append("connected"))
+    send(lumi, {"event": "session.status", "payload": {"status": "SCAN_QR_CODE"}})
+    assert calls == []
+    send(lumi, {"event": "session.status", "payload": {"status": "WORKING"}})
+    assert calls == ["connected"]

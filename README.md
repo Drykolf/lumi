@@ -10,12 +10,11 @@ Her personality lives in a separate, private repository.
 
 **Stage 3 is in progress: connecting WhatsApp.** The program receives its owner's
 messages, waits until nine seconds pass without a new one and replies to all of
-them at once. It still can't recover from every failure, so her number isn't
-linked yet.
+them at once. What is left is linking her number, backing up the database and
+trying it in real conversations.
 
 What comes next:
 
-- Rest of stage 3: recover from failures and link her number.
 - Stage 4: memory, people and nicknames.
 - Stages 5 to 8: WhatsApp group, web search, images, voice notes and stickers.
 
@@ -59,6 +58,10 @@ Dokploy, not part of this repository. Both services share `dokploy-network`, and
 WAHA sends its notices to `http://lumi:8000/webhooks/waha`. Lumi rejects the ones
 that are not signed with `WAHA_HMAC_KEY`, and only stores private messages from
 `OWNER_PHONE`.
+
+The wait and the other times are at the top of `src/lumi/conversation.py`. After a
+restart or a disconnection, Lumi picks up what was pending and looks in WAHA for
+messages she missed. If the model fails for five minutes, she says so once.
 
 Link her number only on the server. A second linked copy would reply too.
 

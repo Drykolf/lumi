@@ -50,7 +50,7 @@ class DeepInfra:
         self.sleep = sleep
         self.http = httpx.Client(
             headers={"Authorization": f"Bearer {api_key}"},
-            timeout=httpx.Timeout(120, connect=15),
+            timeout=httpx.Timeout(30, connect=15),
             transport=transport,
         )
 
