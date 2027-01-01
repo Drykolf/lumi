@@ -11,7 +11,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
-from lumi import db
+from lumi import db, personality
 from lumi.config import load_settings
 from lumi.whatsapp import Waha, is_signed, read_message
 
@@ -33,11 +33,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         "WAHA_API_KEY": settings.waha_api_key,
         "WAHA_HMAC_KEY": settings.waha_hmac_key,
         "OWNER_PHONE": settings.owner_phone,
+        "LUMI_IDENTITY_TOKEN": settings.identity_token,
     }.items():
         if value:
             log.info("%s: configured.", name)
         else:
             log.warning("%s: missing.", name)
+    app.state.personality = personality.load(settings.personality_dir, settings.identity_token)
     yield
 
 

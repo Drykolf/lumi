@@ -15,10 +15,15 @@ class Settings:
     waha_api_key: str = field(repr=False)
     waha_hmac_key: str = field(repr=False)
     owner_phone: str = field(repr=False)
+    identity_token: str = field(repr=False)
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "lumi.db"
+
+    @property
+    def personality_dir(self) -> Path:
+        return self.data_dir / "personality"
 
 
 def load_settings() -> Settings:
@@ -34,4 +39,5 @@ def load_settings() -> Settings:
         waha_hmac_key=read("WAHA_HMAC_KEY"),
         # Only the digits, so "+57 300..." and "57300..." are the same number.
         owner_phone=re.sub(r"[^0-9]", "", read("OWNER_PHONE")),
+        identity_token=read("LUMI_IDENTITY_TOKEN"),
     )
