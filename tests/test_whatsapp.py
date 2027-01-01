@@ -30,12 +30,20 @@ def lumi(tmp_path, monkeypatch):
     def waha(request):
         if request.url.path == "/api/sessions/default":
             return httpx.Response(200, json={"status": "STARTING"})
+        if request.url.path == f"/api/default/lids/pn/{OWNER}@c.us":
+            return httpx.Response(200, json={"lid": client.known_lid})
+        if request.url.path == "/api/contacts/check-exists":
+            client.questions.append(request.url.params["phone"])
+            return httpx.Response(200, json={"chatId": client.real_lid})
         client.lookups.append(request)
         return client.answer
 
     monkeypatch.setattr("lumi.app.Waha", lambda url, key: Waha(url, key, httpx.MockTransport(waha)))
     with TestClient(app, raise_server_exceptions=False) as client:
         client.lookups = []
+        # The owner's LID, according to WAHA and to WhatsApp.
+        client.known_lid = client.real_lid = None
+        client.questions = []
         client.answer = httpx.Response(200, json={"lid": LID, "pn": f"{OWNER}@c.us"})
         client.db = tmp_path / "lumi.db"
         yield client
@@ -139,6 +147,19 @@ def test_uses_the_phone_that_comes_with_the_lid(lumi):
     send(lumi, notice(OWNER, "AAA2"))
     assert [row[0] for row in saved(lumi)] == ["AAA2"]
     assert lumi.lookups == []
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_recognizes_a_lid_that_waha_does_not_know_yet(lumi, known):
+    lumi.answer = httpx.Response(200, json={"lid": LID, "pn": None})
+    lumi.real_lid = LID
+    lumi.known_lid = LID if known else None
+    send(lumi, message(sender=LID, identifier="AAA1"))
+    send(lumi, message(sender=LID, identifier="AAA2"))
+    send(lumi, message(sender="100000000000002@lid", identifier="AAA3"))
+    assert [row[0] for row in saved(lumi)] == ["AAA1", "AAA2"]
+    # WhatsApp is asked once at most, and only about the owner.
+    assert lumi.questions == ([] if known else [OWNER])
 
 
 @pytest.mark.parametrize("phone", [f"{STRANGER}@c.us", None])

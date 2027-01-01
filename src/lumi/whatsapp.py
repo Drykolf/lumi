@@ -53,12 +53,33 @@ class Waha:
         self.http = httpx.Client(
             base_url=url, headers={"X-Api-Key": api_key}, timeout=10, transport=transport
         )
+        # A person's LID never changes, so each one is looked up once.
+        self.lids: dict[str, str] = {}
 
     def phone_of(self, lid: str) -> str | None:
         """Return the phone behind a LID, WhatsApp's internal code for a person."""
         response = self.http.get(f"/api/{SESSION}/lids/{lid}")
         response.raise_for_status()
         return response.json().get("pn")
+
+    def lid_of(self, phone: str) -> str | None:
+        """Return the LID of a phone, asking WhatsApp if WAHA doesn't know it yet."""
+        if phone not in self.lids:
+            response = self.http.get(f"/api/{SESSION}/lids/pn/{phone}@c.us")
+            response.raise_for_status()
+            lid = response.json().get("lid")
+            if not lid:
+                response = self.http.get(
+                    "/api/contacts/check-exists",
+                    params={"session": SESSION, "phone": phone},
+                    timeout=30,
+                )
+                response.raise_for_status()
+                lid = response.json().get("chatId") or ""
+            if not lid.endswith("@lid"):
+                return None
+            self.lids[phone] = lid
+        return self.lids[phone]
 
     def send_text(self, chat_id: str, text: str) -> None:
         response = self.http.post(
@@ -130,10 +151,13 @@ def is_owner(payload: dict[str, Any], owner_phone: str, waha: Waha) -> bool:
     if not chat_id.endswith("@lid"):
         return False  # A group, a channel or a status.
     phone = (raw(payload).get("Info") or {}).get("SenderAlt") or waha.phone_of(chat_id)
-    if not phone:
-        log.warning("Ignored a message: WhatsApp doesn't say which phone sent it.")
-        return False
-    return digits(phone) == owner_phone
+    if phone:
+        return digits(phone) == owner_phone
+    # WAHA may not know a LID the first time it writes, so check the other way.
+    if chat_id == waha.lid_of(owner_phone):
+        return True
+    log.warning("Ignored a message: WhatsApp doesn't say which phone sent it.")
+    return False
 
 
 def raw(payload: dict[str, Any]) -> dict[str, Any]:

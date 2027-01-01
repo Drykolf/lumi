@@ -142,7 +142,9 @@ class Conversation:
                 return  # WAHA sends a notice when it connects.
             since = db.linked_at(self.path, int(self.clock()))
             found = 0
-            for payload in self.waha.messages(f"{self.owner_phone}@c.us", since, from_lumi=False):
+            # WAHA joins the messages under the LID with those under the phone.
+            chat_id = self.waha.lid_of(self.owner_phone) or f"{self.owner_phone}@c.us"
+            for payload in self.waha.messages(chat_id, since, from_lumi=False):
                 message = read_message(payload, self.owner_phone, self.waha)
                 if message and db.save_message(self.path, message):
                     found += 1

@@ -59,7 +59,11 @@ class World:
         path = request.url.path
         if path == "/api/sessions/default":
             return httpx.Response(200, json={"status": "WORKING" if self.connected else "FAILED"})
-        if path == f"/api/default/chats/{CHAT}/messages":
+        if path == f"/api/default/lids/pn/{CHAT}":
+            return httpx.Response(200, json={"lid": self.lid})
+        if path == "/api/contacts/check-exists":
+            return httpx.Response(200, json={"chatId": CHAT})
+        if path == f"/api/default/chats/{self.lid or CHAT}/messages":
             since = int(request.url.params["filter.timestamp.gte"])
             from_lumi = request.url.params["filter.fromMe"] == "true"
             found = [m for m in self.chat if m["fromMe"] == from_lumi and m["timestamp"] >= since]
@@ -77,6 +81,7 @@ class World:
         return httpx.Response(201, json={})
 
     crash = False
+    lid = None
 
     def store(self, text, from_lumi=False, at=None):
         """Put a message in WhatsApp without telling Lumi."""
@@ -337,7 +342,9 @@ def test_says_once_that_the_model_is_down(world):
     assert world.texts[2:] == [NOTICE]
 
 
-def test_recovers_the_messages_that_arrived_while_it_was_off(world):
+@pytest.mark.parametrize("lid", [None, "100000000000001@lid"])
+def test_recovers_the_messages_that_arrived_while_it_was_off(world, lid):
+    world.lid = lid
     world.wait(1)
     world.write("hola")
     world.wait(30)
