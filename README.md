@@ -8,13 +8,13 @@ Her personality lives in a separate, private repository.
 
 ## Current stage
 
-**Stage 2 is finished: her language model is chosen.** The program starts, stores
-its data in SQLite and reports whether it is healthy. It does not chat yet: the
-code that calls the model is ready, but nothing uses it until stage 3.
+**Stage 3 is in progress: connecting WhatsApp.** The program receives its owner's
+messages and stores them in SQLite. It does not reply yet: the code that calls
+the model is ready, but nothing uses it.
 
 What comes next:
 
-- Stage 3: connect WhatsApp.
+- Rest of stage 3: load her personality, reply and recover from failures.
 - Stage 4: memory, people and nicknames.
 - Stages 5 to 8: WhatsApp group, web search, images, voice notes and stickers.
 
@@ -42,6 +42,7 @@ database is stored in `data/lumi.db`, which Git ignores.
 This is how it runs on the server:
 
 ```sh
+docker network create dokploy-network   # only the first time
 docker compose up --build --wait
 docker compose logs lumi
 ```
@@ -49,6 +50,16 @@ docker compose logs lumi
 The container publishes no ports, so you can't open `/health` in the browser.
 `docker compose ps` should show it as `healthy`. To stop it, use
 `docker compose down`; adding `-v` also deletes the data.
+
+## WhatsApp
+
+[WAHA](https://waha.devlike.pro) talks to WhatsApp. It is a separate service in
+Dokploy, not part of this repository. Both services share `dokploy-network`, and
+WAHA sends its notices to `http://lumi:8000/webhooks/waha`. Lumi rejects the ones
+that are not signed with `WAHA_HMAC_KEY`, and only stores private messages from
+`OWNER_PHONE`.
+
+Link her number only on the server. A second linked copy would reply too.
 
 ## Her language model
 

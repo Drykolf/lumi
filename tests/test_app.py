@@ -42,7 +42,7 @@ def test_data_survives_a_restart(environment):
 def test_the_key_is_never_shown(caplog):
     with caplog.at_level(logging.INFO, logger="uvicorn.error"), TestClient(app):
         pass
-    assert "DeepInfra key: configured" in caplog.text
+    assert "DEEPINFRA_API_KEY: configured" in caplog.text
     assert "made-up-key" not in caplog.text
     assert "made-up-key" not in repr(load_settings())
 
@@ -55,7 +55,7 @@ def test_a_failed_migration_changes_nothing(environment, monkeypatch):
     with pytest.raises(sqlite3.Error):
         db.prepare(path)
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) - 1
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
     assert "extra" not in tables
 
