@@ -89,7 +89,15 @@ Cada respuesta recibe los recuerdos fijos, los pendientes y los otros 30 más ce
 al mensaje, por significado y por palabras (`src/lumi/search.py`).
 `Qwen/Qwen3-Embedding-4B` compara los significados; si tarda más de dos segundos,
 bastan las palabras. Si su dueño pregunta por algo más viejo, Lumi busca en los
-mensajes guardados. Todavía no puede olvidar. Los números de tarjeta y las contraseñas evidentes se tapan antes de
+mensajes guardados.
+
+Para olvidar algo, muestra lo que encontró y espera un «sí», que solo vale para esa
+lista (`src/lumi/review.py`). Luego borra los recuerdos con sus versiones anteriores,
+el texto de los mensajes donde se habló de eso y la petición misma. Las filas vacías se
+quedan, para que WAHA no traiga los mensajes de vuelta. WhatsApp, WAHA y las copias de
+seguridad conservan sus propias copias.
+
+Los números de tarjeta y las contraseñas evidentes se tapan antes de
 guardar un mensaje.
 
 ## Su modelo de lenguaje

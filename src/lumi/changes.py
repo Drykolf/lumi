@@ -5,7 +5,6 @@ she copied her own earlier "anotado" from the conversation and saved nothing.
 The changes wait with the reply and are applied when it is sent.
 """
 
-import json
 import logging
 import sqlite3
 import unicodedata
@@ -34,9 +33,12 @@ MONTHS = (
 ).split()
 
 INSTRUCTIONS = """\
-Decides qué cambios o búsquedas de memoria pide Jose en sus MENSAJES NUEVOS. Lo anterior \
-es solo contexto: ya se atendió. Respondes solo JSON, con un elemento por cada cosa que pide \
-y la lista vacía si no pide ninguna.
+Decides qué tiene que hacer la memoria de Lumi con los MENSAJES NUEVOS de Jose. Lo anterior es \
+solo contexto: ya se atendió. Respondes solo JSON.
+
+Primero, en "analisis", dices en una frase qué pide o pregunta y, si pregunta por algo de su \
+vida, si la respuesta exacta está a la vista. Después, en "cambios", pones una acción por cada \
+cosa, o la lista vacía si ninguna aplica.
 
 ACCIONES
 - guardar: pide expresamente recordar, anotar o tener en cuenta algo, o dice que un recuerdo \
@@ -47,12 +49,14 @@ recuerdo, "numero" es el de ese recuerdo.
 quién es. "corrige" es true si el apodo estaba asignado a otra persona por error.
 - compartir: dice que un recuerdo de la lista se puede usar en el grupo. "numero" es el de ese \
 recuerdo.
-- olvidar: pide olvidar o borrar algo. "texto" es qué.
+- olvidar: pide olvidar o borrar algo. "texto" es qué, con los nombres que menciona y sinónimos.
+- mostrar: pregunta en general qué sabes o recuerdas de él.
+- aprendido: pregunta qué aprendiste, como "qué aprendiste?" o "qué has aprendido de mí?".
 - buscar: pregunta por un nombre, un dato o algo que contó, hizo o le pasó antes, como "cómo se \
 llamaba", "cuánto era" o "te acuerdas de", y la respuesta exacta no está en LO QUE RECUERDAS ni \
 en la conversación. Ante la duda, busca. "texto" son de 3 a 8 palabras sueltas que pudieron \
-aparecer en esos mensajes: los nombres que menciona y sinónimos. No busques si pregunta qué \
-sabes de él en general, ni si pide una opinión, un consejo o un dato que no es de su vida.
+aparecer en esos mensajes: los nombres que menciona y sinónimos. No busques si pide una \
+opinión, un consejo o un dato que no es de su vida.
 
 Contar algo del día, opinar o bromear no es pedir que se recuerde. Nombrar a alguien por un \
 apodo que ya está en la lista tampoco.
@@ -68,12 +72,25 @@ vez, "dato" para lo demás, incluido lo que se repite.
 - mensajes: los números de los mensajes nuevos donde está lo que pide."""
 
 
+# Only when the last reply had a list. Otherwise a "sí" could erase something.
+ANSWER = """
+
+Lumi ACABA de mostrar una lista numerada y espera respuesta. Hay una acción más:
+- responder: acepta o rechaza lo de esa lista. "si" son los números que acepta que se borren o \
+se dejen, según lo que preguntó Lumi, y "no", los demás que menciona o descarta. Un «sí» a secas \
+acepta todos; un «no» a secas los rechaza todos; «todas menos la 3» acepta las demás y rechaza \
+la 3. Si pregunta algo de la lista, duda o habla de otra cosa, no es una respuesta."""
+
+
 def optional(kind: str) -> dict[str, Any]:
     return {"type": [kind, "null"]}
 
 
 FIELDS = {
-    "accion": {"type": "string", "enum": ["guardar", "apodo", "compartir", "olvidar", "buscar"]},
+    "accion": {
+        "type": "string",
+        "enum": ["guardar", "apodo", "compartir", "olvidar", "buscar", "mostrar", "aprendido"],
+    },
     "texto": {"type": "string"},
     "numero": optional("integer"),
     "persona": optional("string"),
@@ -85,22 +102,28 @@ FIELDS = {
     "es_clave": {"type": "boolean"},
     "mensajes": {"type": "array", "items": {"type": "integer"}},
 }
-SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["cambios"],
-    "properties": {
-        "cambios": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": list(FIELDS),
-                "properties": FIELDS,
-            },
-        }
-    },
-}
+NUMBERS = {"type": "array", "items": {"type": "integer"}}
+
+
+def build_schema(with_answer: bool) -> dict[str, Any]:
+    fields = dict(FIELDS)
+    if with_answer:
+        actions = [*FIELDS["accion"]["enum"], "responder"]
+        fields |= {"accion": {"type": "string", "enum": actions}, "si": NUMBERS, "no": NUMBERS}
+    item = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": list(fields),
+        "properties": fields,
+    }
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["analisis", "cambios"],
+        "properties": {"analisis": {"type": "string"}, "cambios": {"type": "array", "items": item}},
+    }
+
+
 KINDS = {"dato": "fact", "suceso": "event", "pendiente": "task"}
 
 
@@ -112,6 +135,13 @@ class Decision:
     notes: list[str]
     # Words to look for in the old messages.
     searches: list[str] = field(default_factory=list)
+    # What to forget, once the owner confirms it.
+    forget: str = ""
+    # The numbers accepted and refused from the list in the last reply.
+    answer: tuple[list[int], list[int]] | None = None
+    # Whether the owner asked for everything she knows, or for what she learned.
+    everything: bool = False
+    learned: bool = False
     cost: float = 0.0
 
 
@@ -124,6 +154,7 @@ def decide(
     aliases: list[Alias],
     today: str,
     now: float,
+    shown: bool = False,
 ) -> Decision:
     """Ask the model what the owner wants to change, and check its answer."""
     if not any(message.text for message in new):
@@ -136,10 +167,11 @@ def decide(
         f"[{number}] {message.text or '[un archivo]'}" for number, message in enumerate(new, 1)
     )
     numbered = [f"[{memory.id}] {describe(memory)}" for memory in memories]
+    instructions = INSTRUCTIONS + (ANSWER if shown else "")
     messages = [
         {
             "role": "system",
-            "content": f"{INSTRUCTIONS}\n\n{describe_all(numbered, aliases)}\n\nHOY\n{today}",
+            "content": f"{instructions}\n\n{describe_all(numbered, aliases)}\n\nHOY\n{today}",
         },
         {
             "role": "user",
@@ -147,7 +179,7 @@ def decide(
         },
     ]
     try:
-        answer, cost = ask(messages, SCHEMA)
+        answer, cost = ask(messages, build_schema(shown))
         return check(answer["cambios"], new, memories, aliases, now, cost)
     except (CallFailed, KeyError, TypeError, ValueError, AttributeError) as error:
         # Lumi can still talk. If the model is down, her reply will fail too.
@@ -169,6 +201,8 @@ def check(
     changes: list[dict[str, Any]] = []
     notes: list[str] = []
     searches: list[str] = []
+    forget: list[str] = []
+    answer = None
     profile = sum(len(memory.text) for memory in memories if memory.pinned)
     for item in wanted:
         action, text = item["accion"], item["texto"].strip()
@@ -181,10 +215,16 @@ def check(
             if text:
                 searches.append(text)
             continue
-        if (item["es_clave"] or HIDDEN in text) and action != "olvidar":
+        if action in ("mostrar", "aprendido"):
+            continue
+        if action == "responder":
+            answer = (item["si"], item["no"])
+            continue
+        if action == "olvidar":
+            forget.append(text)
+            continue
+        if item["es_clave"] or HIDDEN in text:
             notes.append("NO se guardó una clave o un dato bancario: eso nunca se guarda")
-        elif action == "olvidar":
-            notes.append("NO se borró nada: todavía no sabes borrar recuerdos")
         elif action == "compartir":
             if target:
                 changes.append({"do": "share", "memory": target.id})
@@ -239,7 +279,17 @@ def check(
                 if target
                 else f"guardado: «{text}»"
             )
-    return Decision(changes, notes, searches, cost)
+    actions = {item["accion"] for item in wanted}
+    return Decision(
+        changes,
+        notes,
+        searches,
+        forget=" ".join(forget).strip(),
+        answer=answer,
+        everything="mostrar" in actions,
+        learned="aprendido" in actions,
+        cost=cost,
+    )
 
 
 def place_in_time(kind: str, day: str | None, now: float) -> tuple[str, str | None, int | None]:
@@ -257,9 +307,8 @@ def place_in_time(kind: str, day: str | None, now: float) -> tuple[str, str | No
     return "event", when.isoformat(), None
 
 
-def apply(connection: sqlite3.Connection, changes: str) -> None:
-    """Make the changes inside the transaction that marks the reply as sent."""
-    for change in json.loads(changes):
+def apply(connection: sqlite3.Connection, changes: list[dict[str, Any]]) -> None:
+    for change in changes:
         if change["do"] == "save":
             save_memory(connection, change)
         elif change["do"] == "alias":

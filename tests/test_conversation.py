@@ -30,6 +30,10 @@ class World:
         # What the owner asks to change in the memory, and how it was asked.
         self.changes = []
         self.decisions = []
+        self.schemas = []
+        # What the model chooses to forget, and what it was shown.
+        self.found = {"recuerdos": [], "apodos": [], "mensajes": []}
+        self.forgetting = []
         self.while_thinking = []
         self.model_error = self.waha_error = None
         # What happened in WhatsApp, as (second, action).
@@ -57,7 +61,11 @@ class World:
         return Reply(f"respuesta {len(self.prompts)}", 0.0005)
 
     def ask_json(self, messages, schema):
+        if "cambios" not in schema["properties"]:
+            self.forgetting.append(messages)
+            return self.found, 0.0
         self.decisions.append(messages)
+        self.schemas.append(schema)
         if isinstance(self.changes, Exception):
             raise self.changes
         return {"cambios": self.changes}, 0.0

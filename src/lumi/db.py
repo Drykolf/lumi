@@ -180,8 +180,9 @@ class NewMessage:
 
 @dataclass(frozen=True)
 class Said:
-    """Something that was said, and when."""
+    """Something that was said, and when. The id is from messages or from replies."""
 
+    id: int
     from_lumi: bool
     text: str
     sent_at: int
@@ -190,6 +191,8 @@ class Said:
 def connect(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path, timeout=5)
     connection.execute("PRAGMA foreign_keys = ON")
+    # Overwrite what is deleted instead of only marking its space as free.
+    connection.execute("PRAGMA secure_delete = ON")
     return connection
 
 
@@ -211,6 +214,15 @@ def prepare(path: Path) -> None:
             except sqlite3.Error:
                 connection.rollback()
                 raise
+
+
+def clean(path: Path) -> None:
+    """Remove from the files every copy of what was deleted or changed."""
+    with closing(connect(path)) as connection:
+        connection.execute("VACUUM")
+        busy, *_ = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    if busy:
+        raise sqlite3.OperationalError("the database is busy")
 
 
 def record_boot(path: Path) -> tuple[int, str]:
@@ -276,13 +288,13 @@ def history(path: Path, limit: int) -> list[Line]:
             SELECT from_lumi, text, attachment FROM (
                 SELECT 0 AS from_lumi, text, attachment,
                     reply_id IS NULL AS is_pending, id AS place, 0 AS turn
-                FROM messages
+                FROM messages WHERE forgotten_at IS NULL
                 UNION ALL
                 SELECT 1, text, NULL, 0, after_message, 1 FROM notices
                 UNION ALL
                 SELECT 1, text, NULL, 0,
                     (SELECT max(id) FROM messages WHERE reply_id = replies.id), 2
-                FROM replies WHERE sent_at IS NOT NULL
+                FROM replies WHERE sent_at IS NOT NULL AND forgotten_at IS NULL
             )
             ORDER BY is_pending DESC, place DESC, turn DESC LIMIT ?
             """,
@@ -296,18 +308,26 @@ def said(path: Path) -> list[Said]:
     with closing(connect(path)) as connection:
         rows = connection.execute(
             """
-            SELECT from_lumi, text, sent_at FROM (
-                SELECT 0 AS from_lumi, text, sent_at, id AS place, 0 AS turn FROM messages
+            SELECT id, from_lumi, text, sent_at FROM (
+                SELECT id, 0 AS from_lumi, text, sent_at, id AS place, 0 AS turn FROM messages
                 WHERE forgotten_at IS NULL
                 UNION ALL
-                SELECT 1, text, sent_at,
+                SELECT id, 1, text, sent_at,
                     (SELECT max(id) FROM messages WHERE reply_id = replies.id), 1
                 FROM replies WHERE sent_at IS NOT NULL AND forgotten_at IS NULL
             )
             ORDER BY place, turn
             """
         ).fetchall()
-    return [Said(bool(from_lumi), *rest) for from_lumi, *rest in rows]
+    return [Said(number, bool(from_lumi), *rest) for number, from_lumi, *rest in rows]
+
+
+def answers(path: Path) -> dict[int, int]:
+    """Return the reply that answered each message."""
+    with closing(connect(path)) as connection:
+        return dict(
+            connection.execute("SELECT id, reply_id FROM messages WHERE reply_id IS NOT NULL")
+        )
 
 
 def save_reply(
@@ -364,20 +384,24 @@ def mark_sent(
     reply_id: int,
     sent_at: int,
     delay: float,
-    apply: Callable[[sqlite3.Connection, str], None],
+    apply: Callable[[sqlite3.Connection, str, int, int], str | None],
 ) -> None:
     """Mark a reply as sent and apply the changes to memory it confirms, or neither."""
     with closing(connect(path)) as connection, connection:
         (changes,) = connection.execute(
             "SELECT memory_changes FROM replies WHERE id = ?", (reply_id,)
         ).fetchone()
-        # The changes are not kept here: the memories already have them.
+        # Of the changes, only a list waiting for an answer is kept here.
         connection.execute(
             "UPDATE replies SET sent_at = ?, delay_seconds = ?, memory_changes = NULL WHERE id = ?",
             (sent_at, delay, reply_id),
         )
         if changes:
-            apply(connection, changes)
+            waiting = apply(connection, changes, reply_id, sent_at)
+            if waiting:
+                connection.execute(
+                    "UPDATE replies SET memory_changes = ? WHERE id = ?", (waiting, reply_id)
+                )
 
 
 def save_notice(path: Path, text: str) -> bool:
